@@ -98,7 +98,20 @@ class MyWorkflow
 }
 ```
 
-When `getVersion()` is run for the new Workflow Execution, it records a marker in the Event History so that all future calls to `getVersion()` for this change Id — `Step 1` in the example — on this Workflow Execution will always return the given version number, which is `1` in the example.
+When `getVersion()` runs for a new Workflow Execution, the TrueAsync SDK
+persists the selected integer in an encoded Temporal Core patch Id. All future
+calls to `getVersion()` for this change Id, `Step 1` in the example, return the
+recorded version, which is `1` in this example.
+
+:::caution RoadRunner history compatibility
+
+The native patch representation isn't compatible with legacy `Version` markers
+written by the RoadRunner Worker. Before moving an existing Task Queue to the
+TrueAsync Worker, complete or drain active Workflow Executions whose histories
+contain those markers. Otherwise, use a separately validated history-migration
+procedure.
+
+:::
 
 If you make an additional change, such as adding `anotherPatchActivity()`, you need to
 add some additional code:
@@ -192,10 +205,9 @@ Activities, Child Workflows, or Timers can result in a nondeterminism error
 unless you use Versioning.
 
 This check isn't exhaustive. It doesn't compare every input or option, such as
-an Activity argument or Timer duration. The native TrueAsync Worker also
-doesn't support Side Effect commands; use a
-[Local Activity or Activity](/develop/php/workflows/side-effects) when you need
-a nondeterministic value.
+an Activity argument or Timer duration. Use
+[Side Effects](/develop/php/workflows/side-effects) or an explicit Local
+Activity when you need a replay-safe nondeterministic value.
 
 Add [Replay Testing](/develop/php/best-practices/testing-suite/#replay) when you
 revise Workflow code.
