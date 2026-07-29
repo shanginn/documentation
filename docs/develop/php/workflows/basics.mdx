@@ -40,7 +40,7 @@ A method annotated with `#[WorkflowMethod]` can have any number of parameters.
 
 We recommend passing a single parameter that contains all the input fields to allow for adding fields in a backward-compatible manner.
 
-Note that all inputs should be serializable to a byte array using the provided [DataConverter](https://github.com/temporalio/sdk-php/blob/master/src/DataConverter/DataConverterInterface.php) interface.
+Note that all inputs should be serializable to a byte array using the provided [DataConverter](https://github.com/shanginn/sdk-php/blob/true-async/src/DataConverter/DataConverterInterface.php) interface.
 The default implementation uses a JSON serializer, but an alternative implementation can be easily configured.
 You can create a custom object and pass it to the Workflow method, as shown in the following example:
 
@@ -136,12 +136,14 @@ Workflow logic is constrained by [deterministic execution requirements](/workflo
 \*\*Temporal uses the [Microsoft Azure Event Sourcing pattern](https://docs.microsoft.com/en-us/azure/architecture/patterns/event-sourcing) to recover the state of a Workflow object including its local variable values.
 
 In essence, every time a Workflow state has to be restored, its code is re-executed from the beginning.
-When replaying, side effects (such as Activity invocations) are ignored because they are already recorded in the Workflow event history.
+When replaying, Temporal uses previously recorded commands and results, such as Activity results, from the Workflow Event History.
 When writing Workflow logic, the replay is not visible, so the code should be written since it executes only once.
 This design puts the following constraints on the Workflow implementation:
 
 - Do not use any mutable global variables because multiple instances of Workflows are executed in parallel.
 - Do not call any non-deterministic functions like non seeded random or `UUID` directly from the Workflow code.
+  Use a [Local Activity or Activity](/develop/php/workflows/side-effects) when
+  Workflow logic needs a nondeterministic value.
 
 Always do the following in the Workflow implementation code:
 

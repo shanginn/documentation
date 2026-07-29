@@ -53,7 +53,9 @@ It is also used in higher-level clients: [`WorkflowClient`](https://php.temporal
 
 :::note
 
-RoadRunner is not required to work only with the client API; however, the [gRPC extension](https://pecl.php.net/package/grpc) is necessary.
+The `Temporal\Client\GRPC` Namespace is retained for API compatibility. This
+SDK fork sends unary RPCs through the native Temporal Rust Core bridge. It
+doesn't load the PHP gRPC extension and doesn't require RoadRunner.
 
 :::
 
@@ -69,65 +71,65 @@ $workflowClient = WorkflowClient::create($serviceClient);
 // Use $workflowClient to work with Workflows ...
 ```
 
+The call to `ServiceClient::create()` creates a native Core client. The first
+RPC performs the network round trip. While an RPC waits for the Temporal
+Service, TrueAsync parks only the current coroutine. Other coroutines in the
+PHP process can continue.
+
 See the [Advanced connection options](#advanced-connection-options) section for more information on configuring the connection.
 
 ## How to connect a Temporal Client to a Temporal Cloud {/* #connect-to-temporal-cloud */}
 
-When you connect to [Temporal Cloud](/cloud), you need to provide additional connection and client options that include the following:
+When you connect to [Temporal Cloud](/cloud), provide:
 
 - The [Temporal Cloud Namespace Id](/cloud/namespaces#temporal-cloud-namespace-id).
 - The [Namespace's gRPC endpoint](/cloud/namespaces#temporal-cloud-grpc-endpoint).
   An endpoint listing is available at the [Temporal Cloud Website](https://cloud.temporal.io/namespaces) on each Namespace detail page.
   The endpoint contains the Namespace Id and port.
-- mTLS CA certificate.
-- mTLS private key.
+- An [API key](/cloud/api-keys), or an mTLS client certificate and private key.
 
 For more information about managing and generating client certificates for Temporal Cloud, see [How to manage certificates in Temporal Cloud](/cloud/certificates).
 
 For more information about configuring TLS to secure inter- and intra-network communication for a Temporal Service, see [Temporal Customization Samples](https://github.com/temporalio/samples-server).
 
-Use the [`ServiceClient::createSSL()`](https://php.temporal.io/classes/Temporal-Client-GRPC-BaseClient.html#method_createSSL) method to configure a client connection to the Temporal Service.
-The `$clientKey` argument must be combined with the `$clientPem` to authenticate the Client.
+Use [`ServiceClient::createSSL()`](https://php.temporal.io/classes/Temporal-Client-GRPC-BaseClient.html#method_createSSL)
+to enable TLS. Add an API key with `withAuthKey()`:
 
 ```php
 use Temporal\Client\ClientOptions;
 use Temporal\Client\GRPC\ServiceClient;
 use Temporal\Client\WorkflowClient;
 
-$serviceClient = \Temporal\Client\GRPC\ServiceClient::createSSL(
-    address: '<your-custom-namespace>.tmprl.cloud:7233',
-    // crt: 'certs/server-root-ca-cert.pem', # ROOT CA to validate the server cert
-    clientKey: 'certs/client-private-key.pem',
-    clientPem: 'certs/client-cert.pem',
-    // overrideServerName: 'tls-sample',
-);
+$apiKey = getenv('TEMPORAL_API_KEY');
+if (!is_string($apiKey) || $apiKey === '') {
+    throw new RuntimeException('TEMPORAL_API_KEY is required.');
+}
+
+$serviceClient = ServiceClient::createSSL(
+    address: '<namespace>.<account>.tmprl.cloud:7233',
+)->withAuthKey($apiKey);
 
 $workflowClient = WorkflowClient::create(
     serviceClient: $serviceClient,
     options: (new ClientOptions())
-        ->withNamespace('<your-custom-namespace>.<id>'),
+        ->withNamespace('<namespace>.<account>'),
 );
 ```
 
-To [run Worker processes](/develop/php/workers/run-worker-process#run-a-dev-worker) managed by Temporal Cloud, configure RoadRunner in the same way.
-
-```yml
-temporal:
-  # ...
-  tls:
-    # root_ca: 'certs/server-root-ca-cert.pem'
-    key: 'certs/client-private-key.pem'
-    cert: 'certs/client-cert.pem'
-    client_auth_type: require_and_verify_client_cert
-    # server_name: 'tls-sample'
-```
-
-To set up the [API key](/cloud/api-keys) in the Client, use the [`ServiceClient::withAuthKey()`](https://php.temporal.io/classes/Temporal-Client-GRPC-BaseClient.html#method_withAuthKey) method:
+For mTLS, pass the certificate and private key to `createSSL()` instead:
 
 ```php
-$serviceClient = \Temporal\Client\GRPC\ServiceClient::createSSL(/*...*/)
-    ->withAuthKey('your-api-key');
+$serviceClient = ServiceClient::createSSL(
+    address: '<namespace>.<account>.tmprl.cloud:7233',
+    clientKey: 'certs/client-private-key.pem',
+    clientPem: 'certs/client-cert.pem',
+);
 ```
+
+The native bridge accepts PEM contents or file paths for the root CA,
+certificate, and private key arguments. Configure a native Worker connection
+separately as shown in
+[Run Worker processes](/develop/php/workers/run-worker-process/#how-to-connect-a-worker-to-temporal-cloud).
 
 ## How to start a Workflow Execution {/* #start-workflow-execution */}
 
@@ -329,32 +331,31 @@ See how to limit all RPC calls in the [RPC timeout](#configure-rpc-timeout) sect
 
 ## Advanced connection options {/* #advanced-connection-options */}
 
-In PHP, it is common practice to work with resources in blocking mode.
-Long blocks can quickly exhaust the pool of available workers and lead to application failure.
-
-This section introduces features and configuration examples of the PHP SDK when working with the Temporal Client API.
+This section describes retries, deadlines, and the lifecycle of the native
+Temporal Client.
 
 ### Connection
 
-gRPC connections in the PHP SDK are lazy by default, meaning they are not established until the first call.
-To force establishing the connection to the Temporal Service, you can call the [`ConnectionInterface::connect()`](https://php.temporal.io/classes/Temporal-Client-GRPC-Connection-ConnectionInterface.html#method_connect) or [`ServiceClient::getServerCapabilities()`](https://php.temporal.io/classes/Temporal-Client-GRPC-ServiceClientInterface.html#method_getServerCapabilities) method.
+`ServiceClient::create()` and `ServiceClient::createSSL()` create the native Core
+connection. Call `getServerCapabilities()` when you also want to verify an RPC
+round trip and read the Temporal Service capabilities.
 
 ```php
-// ...
-$serviceClient->getConnection()->connect(timeout: 10);
-
-// or
 $serviceClient->getServerCapabilities();
 ```
 
-If, for some reason, the established connection is broken, the SDK will automatically attempt to restore it, taking into account the configured retry policy.
+`getConnection()->disconnect()` closes the compatibility wrapper. Its
+`connect()` method reopens that wrapper; it doesn't replace
+`getServerCapabilities()` as a network health check.
 
 ### Retry policy {/* #configure-rpc-retry-policy */}
 
 Whenever the client fails to connect to the server, an error with a status code is generated.
 If the status code is `UNKNOWN`, `UNAVAILABLE`, or `RESOURCE_EXHAUSTED`, the client will make another connection attempt.
 By default, the number of attempts is unlimited, and the interval between them will range from 0.5 to 100 seconds with a backoff coefficient of 2.
-This means that the client will likely be blocked until it establishes a connection to the server through infinite attempts.
+This means that the calling coroutine can remain pending until a retry
+succeeds. The TrueAsync scheduler can continue running other coroutines during
+the backoff and native RPC wait.
 
 If you want to change the default behavior, use the `withRetryPolicy()` method when creating a client service:
 
@@ -377,7 +378,10 @@ $workflowClient = WorkflowClient::create($serviceClient)
 
 ### RPC timeout {/* #configure-rpc-timeout */}
 
-When the client calls the service's RPC, there is no default time limit for waiting for a response. This can result in the code call `$result = $workflowHandle->getResult();` blocking the PHP worker until the Workflow completes. In some cases, this is not the desired behavior, and there may be a need to set a reasonable timeout for waiting for the RPC to complete.
+When the Client calls an RPC, there is no default time limit for waiting for a
+response. For example, `$workflowRun->getResult()` can keep its coroutine
+parked until the Workflow completes. Set a timeout when the caller must stop
+waiting earlier.
 
 Use the `withTimeout()` method to build a client with a timeout for all RPC calls.
 

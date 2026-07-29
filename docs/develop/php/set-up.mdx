@@ -7,21 +7,26 @@ keywords:
   - set up
   - getting started
   - php sdk
+  - trueasync
 tags:
   - PHP SDK
   - setup
   - getting started
 hide_table_of_contents: true
-description: Configure your local development environment to get started developing with Temporal
+description: Install the native TrueAsync PHP SDK and run a Workflow and Activity without RoadRunner or the PHP gRPC extension.
 ---
 
 import { CallToAction, SetupSteps, SetupStep, CodeSnippet } from '@site/src/components';
-import Tabs from '@theme/Tabs';
-import TabItem from '@theme/TabItem';
 
 # Quickstart
 
-Configure your local development environment to get started developing with Temporal.
+The TrueAsync PHP SDK runs the official Temporal Rust Core in the PHP process.
+Client calls and Worker polls park the current coroutine while Core performs
+network operations on its Tokio threads. You don't need RoadRunner, Goridge, or
+the PHP gRPC extension.
+
+The native integration is a development build. It requires PHP 8.6 or later,
+ZTS, the TrueAsync runtime, and the `temporal` extension.
 
 <SetupSteps>
 <SetupStep code={
@@ -29,285 +34,144 @@ Configure your local development environment to get started developing with Temp
     <CodeSnippet language="bash">
     php -v
     </CodeSnippet>
+    <CodeSnippet language="bash">
+    php -m | grep true_async
+    </CodeSnippet>
   </>
 }>
 
-## Install PHP
+## Install PHP TrueAsync
 
-Make sure you have PHP installed.
+Install PHP TrueAsync by following the
+[TrueAsync installation guide](https://true-async.github.io/en/download.html).
+If you build from source, enable both ZTS and the async extension.
 
-**If you don't have PHP:** Visit the official website to [download and install](https://www.php.net/downloads.php) it.
+Verify that the CLI uses PHP 8.6 or later and that `true_async` appears in the
+loaded extension list. Use this same PHP executable for `phpize`, Composer, the
+Worker, and the Client.
 
-### GRPC extension
+</SetupStep>
 
-GRPC extension is required to work with RoadRunner application server.
+<SetupStep code={
+  <>
+    <CodeSnippet language="bash">
+    git clone --branch main --recurse-submodules https://github.com/shanginn/php-temporal.git
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    cd php-temporal
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    cargo +1.94 build --release -p temporalio-sdk-core-c-bridge --manifest-path third_party/sdk-rust/Cargo.toml
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    phpize
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    ./configure --enable-temporal --with-php-config="$(command -v php-config)"
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    make
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    sudo make install
+    </CodeSnippet>
+  </>
+}>
 
-**If you don't have `ext-grpc` installed:** Visit the official website to
-[download and install](https://docs.cloud.google.com/php/docs/reference/help/grpc) it.
+## Build the native Temporal extension
 
-:::tip GRPC Installation Tip
+Build [`shanginn/php-temporal`](https://github.com/shanginn/php-temporal).
+The extension links the vendored Temporal Core C bridge. You also need Rust
+1.94, `protoc`, a C compiler, and the normal PHP extension build tools.
 
-On macOS with Apple Silicon (M1/M2/M3/M4) and PHP 8.3, `pecl install grpc` may appear to hang or install indefinitely.
-If this happens, try installing a specific version:
+After installation, enable the extension in the `php.ini` used by your
+TrueAsync CLI:
 
-```bash
-pecl install channel://pecl.php.net/grpc-1.78.0RC2
+```ini
+extension=temporal
 ```
 
-Note: You can find the latest versions at [pecl.php.net/package/grpc](https://pecl.php.net/package/grpc).
+Verify the extension and linked Core version:
 
-:::
+```bash
+php --ri temporal
+```
+
+For platform-specific build details, see the
+[`php-temporal` installation guide](https://github.com/shanginn/php-temporal/blob/main/docs/installation.md).
 
 </SetupStep>
 
 <SetupStep code={
-<>
-<CodeSnippet language="bash">
-mkdir temporal-hello-world
-</CodeSnippet>
-<CodeSnippet language="bash">
-cd temporal-hello-world
-</CodeSnippet>
-<CodeSnippet language="bash">
-composer init --name="myproject/quickstart" -n
-</CodeSnippet>
-</>
+  <>
+    <CodeSnippet language="bash">
+    mkdir temporal-hello-world
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    cd temporal-hello-world
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    composer init --name="myproject/quickstart" -n
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    composer config repositories.temporal-sdk vcs https://github.com/shanginn/sdk-php
+    </CodeSnippet>
+    <CodeSnippet language="bash">
+    composer require temporal/sdk:dev-true-async
+    </CodeSnippet>
+  </>
 }>
 
-## Create a Project
+## Install the TrueAsync SDK fork
 
-Now that you have PHP installed, create a project to manage your dependencies and build your Temporal application.
+Add the [`shanginn/sdk-php`](https://github.com/shanginn/sdk-php) repository
+and install its `true-async` branch with Composer. The package requires
+`ext-true_async` and `ext-temporal`, so Composer fails early when the native
+runtime isn't loaded.
 
-</SetupStep>
+Add PSR-4 autoloading for the application to `composer.json`:
 
-<SetupStep code={
-<>
-<CodeSnippet language="bash">
-composer require temporal/sdk
-</CodeSnippet>
-<CodeSnippet language="json">
-{`{
-    "name": "myproject/quickstart",
-    "require": {
-        "temporal/sdk": "^2.16"
-    },
-    "autoload": {
-        "psr-4": {
-            "App\\\\": "src/"
-        }
+```json
+{
+  "autoload": {
+    "psr-4": {
+      "App\\": "src/"
     }
-}`}
-</CodeSnippet>
-<CodeSnippet language="bash">
-composer dump-autoload
-</CodeSnippet>
-</>
-}>
+  }
+}
+```
 
-## Add Temporal PHP SDK and Configure Autoloading
-
-Install the Temporal SDK, then add PSR-4 autoloading to your `composer.json` so PHP can find your Workflow and Activity
-classes.
-
-Your final `composer.json` should look like this. After updating, run `composer dump-autoload` to regenerate the
-autoloader.
+Then run `composer dump-autoload`.
 
 </SetupStep>
 
 <SetupStep code={
-<>
-  <Tabs>
-    <TabItem value="cli" label="CLI">
-      <p>Download RoadRunner with the following command:</p>
-      <CodeSnippet language="bash">
-        ./vendor/bin/rr get
-      </CodeSnippet>
-      <p>When prompted "Do you want create default '.rr.yaml' configuration file?", answer <strong>yes</strong>. You'll replace it with the proper config in the next step.</p>
-    </TabItem>
-    <TabItem value="dload" label="DLoad">
-      <p>Install DLoad package manager using Composer</p>
-      <CodeSnippet language="bash">
-        composer require --dev internal/dload
-      </CodeSnippet>
-      <p>Create a configuration file named `dload.xml` with the following content:</p>
-      <CodeSnippet language="xml">
-        {`<?xml version="1.0"?>
-<dload xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-       xsi:noNamespaceSchemaLocation="vendor/internal/dload/dload.xsd"
-       temp-dir="./runtime"
->
-    <actions>
-        <download software="rr" version="^2025.1.6"/>
-    </actions>
-</dload>
-`}
-      </CodeSnippet>
-      <p>Finally, download the RoadRunner binary:</p>
-      <CodeSnippet language="bash">
-        ./vendor/bin/dload
-      </CodeSnippet>
-    </TabItem>
-  </Tabs>
-</>
-}>
-
-## Install RoadRunner application server
-
-Install [RoadRunner application server](https://github.com/roadrunner-server/roadrunner). It starts and manages your PHP
-processes that run Temporal Workers, and connects them to the Temporal Service over gRPC.
-
-See [RoadRunner installation instructions](https://docs.roadrunner.dev/docs/general/install) to learn about other
-installation methods.
-
-</SetupStep>
-
-<SetupStep code={
-<>
-<CodeSnippet language="yml">
-  {`version: "3"
-
-rpc: listen: tcp://127.0.0.1:6001
-
-server: command: "php worker.php"
-
-temporal: address: "127.0.0.1:7233"
-
-logs: level: info `}
-
-</CodeSnippet>
-</>
-}>
-
-Create a simple configuration file named `.rr.yaml` with the following content:
-
-</SetupStep>
-
-<SetupStep code={
-<>
-<Tabs>
-<TabItem value="macos" label="macOS" default>
-
-        <p>Install the Temporal CLI using Homebrew:</p>
-        <CodeSnippet language="bash">
-        brew install temporal
-        </CodeSnippet>
-      </TabItem>
-
-      <TabItem value="windows" label="Windows">
-        <p>Download the Temporal CLI archive for your architecture:</p>
-        <ul>
-          <li><a href="https://temporal.download/cli/archive/latest?platform=windows&arch=amd64">Windows amd64</a></li>
-          <li><a href="https://temporal.download/cli/archive/latest?platform=windows&arch=arm64">Windows arm64</a></li>
-        </ul>
-        <p>Extract it and add <code>temporal.exe</code> to your PATH.</p>
-      </TabItem>
-
-      <TabItem value="linux" label="Linux">
-        <p>Download the Temporal CLI for your architecture:</p>
-        <ul>
-          <li><a href="https://temporal.download/cli/archive/latest?platform=linux&arch=amd64">Linux amd64</a></li>
-          <li><a href="https://temporal.download/cli/archive/latest?platform=linux&arch=arm64">Linux arm64</a></li>
-        </ul>
-        <p>Extract the archive and move the <code>temporal</code> binary into your PATH, for example:</p>
-        <CodeSnippet language="bash">
-        sudo mv temporal /usr/local/bin
-        </CodeSnippet>
-      </TabItem>
-    </Tabs>
-
-</>
-}>
-
-## Install Temporal CLI and start the development server
-
-The fastest way to get a development version of the Temporal Service running on your local machine is to use
-[Temporal CLI](/cli).
-
-Choose your operating system to install Temporal CLI:
-
-</SetupStep>
-
-<SetupStep code={
-<>
-  <p>Add one more download action to the configuration file</p>
-  <CodeSnippet language="xml">
-    {`<download software="temporal" version="^1.5"/>`}
-  </CodeSnippet>
-  <p>The final configuration file should look like this:</p>
-  <CodeSnippet language="xml">
-    {`<?xml version="1.0"?>
-<dload xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-       xsi:noNamespaceSchemaLocation="vendor/internal/dload/dload.xsd"
-       temp-dir="./runtime"
->
-    <actions>
-        <download software="rr" version="^2025.1.6"/>
-        <download software="temporal" version="^1.5"/>
-    </actions>
-</dload>
-`}
-  </CodeSnippet>
-</>
-}>
-
-### DLoad package manager
-
-Consider using DLoad to delegate all installation and updating processes to the package manager.
-
-</SetupStep>
-
-<SetupStep code={
-<>
-
-<p>After installing, open a new Terminal. Keep this running in the background:</p>
-<CodeSnippet language="bash">temporal server start-dev</CodeSnippet>
-
-<div className="port-info">
-<h4>Change the Web UI port</h4>
-<p>The Temporal Web UI may be on a different port in some examples or tutorials. To change the port for the Web UI, use the <code>--ui-port</code> option when starting the server:</p>
-<CodeSnippet language="bash">
-temporal server start-dev --ui-port 8080
-</CodeSnippet>
-<p>The Temporal Web UI will now be available at http://localhost:8080.</p>
-</div>
-</>
+  <>
+    <CodeSnippet language="bash">
+    temporal server start-dev
+    </CodeSnippet>
+  </>
 }>
 
 ## Start the development server
 
-Once you've installed Temporal CLI and added it to your PATH, open a new Terminal window and run the following command.
+Install [Temporal CLI](/cli) and start a local Temporal Service. The command
+creates the `default` Namespace, listens on `127.0.0.1:7233`, and starts the Web
+UI on `http://localhost:8233`.
 
-This command starts a local Temporal Service. It starts the Web UI, creates the default Namespace, and uses an in-memory
-database.
-
-The Temporal Service will be available on localhost:7233. The Temporal Web UI will be available at
-http://localhost:8233.
-
-Leave the local Temporal Service running as you work through tutorials and other projects. You can stop the Temporal
-Service at any time by pressing CTRL+C.
-
-Once you have everything installed, you're ready to build apps with Temporal on your local machine.
+Keep this process running while you start the Worker and Client. Press
+<kbd>Ctrl</kbd>+<kbd>C</kbd> to stop it.
 
 </SetupStep>
 </SetupSteps>
-## Run Hello World: Test Your Installation
 
-Now let's verify your setup is working by creating and running a complete Temporal application with both a Workflow and
-Activity.
+## Create the Activity
 
-This test will confirm that:
-
-- The Temporal PHP SDK is properly installed
-- Your local Temporal Service is running
-- You can successfully create and execute Workflows and Activities
-- The communication between components is functioning correctly
-
-### 1. Create the Activity
-
-Create an Activity file (`src/GreetingActivity.php`):
+Create `src/GreetingActivity.php`:
 
 ```php
 <?php
+
 declare(strict_types=1);
 
 namespace App;
@@ -316,30 +180,23 @@ use Temporal\Activity\ActivityInterface;
 use Temporal\Activity\ActivityMethod;
 
 #[ActivityInterface]
-class GreetingActivity
+final class GreetingActivity
 {
     #[ActivityMethod]
     public function greet(string $name): string
     {
-        return "Hello, $name!";
+        return "Hello, {$name}!";
     }
 }
 ```
 
-An Activity is a method that executes a single, well-defined action (either short or long-running), which often involves
-interacting with the outside world, such as sending emails, making network requests, writing to a database, or calling
-an API, which is prone to failure. If an Activity fails, Temporal automatically retries it based on your configuration.
+## Create the Workflow
 
-You define Activities in PHP as classes annotated with the `Temporal\Activity\ActivityInterface` attribute.
-
-Each method used in workflow classes should be annotated with `Temporal\Activity\ActivityMethod`.
-
-### 2. Create the Workflow
-
-Create a Workflow file (`src/SayHelloWorkflow.php`):
+Create `src/SayHelloWorkflow.php`:
 
 ```php
 <?php
+
 declare(strict_types=1);
 
 namespace App;
@@ -350,15 +207,14 @@ use Temporal\Workflow\WorkflowInterface;
 use Temporal\Workflow\WorkflowMethod;
 
 #[WorkflowInterface]
-class SayHelloWorkflow
+final class SayHelloWorkflow
 {
     #[WorkflowMethod]
-    public function sayHello(string $name)
+    public function sayHello(string $name): \Generator
     {
         $activity = Workflow::newActivityStub(
             GreetingActivity::class,
-            ActivityOptions::new()
-                ->withStartToCloseTimeout(5),
+            ActivityOptions::new()->withStartToCloseTimeout(5),
         );
 
         return yield $activity->greet($name);
@@ -366,97 +222,96 @@ class SayHelloWorkflow
 }
 ```
 
-### 3. Create a Worker file
+Workflow code must remain deterministic. Put network calls, database access,
+randomness, and other external work in Activities.
 
-Create a Worker file (`worker.php`, under project root directory):
+## Create the Worker
+
+Create `worker.php`:
 
 ```php
 <?php
+
 declare(strict_types=1);
 
+use App\GreetingActivity;
+use App\SayHelloWorkflow;
 use Temporal\WorkerFactory;
+use TrueAsync\Temporal\Core\Connection;
 
-ini_set('display_errors', 'stderr');
-require "vendor/autoload.php";
+require __DIR__ . '/vendor/autoload.php';
 
-$factory = WorkerFactory::create();
+$factory = WorkerFactory::create(
+    connection: new Connection('127.0.0.1:7233'),
+);
 
-$worker = $factory->newWorker();
-
-// Register Workflows
-$worker->registerWorkflowTypes(\App\SayHelloWorkflow::class);
-// Register Activities
-$worker->registerActivity(\App\GreetingActivity::class);
+$worker = $factory->newWorker('greetings');
+$worker->registerWorkflowTypes(SayHelloWorkflow::class);
+$worker->registerActivityImplementations(new GreetingActivity());
 
 $factory->run();
 ```
 
-#### Run the Worker
-
-Previously, we created a Worker that executes Workflow and Activity tasks.
-
-Now, start the RoadRunner application server to run the Worker by opening up a new terminal window and running this
-command:
+Run the Worker directly as a PHP process:
 
 ```bash
-./rr serve
+php worker.php
 ```
 
-A Worker polls a Task Queue, that you configure it to poll, looking for work to do. Once the Worker dequeues a Workflow
-or Activity task from the Task Queue, it then executes the task.
+`WorkerFactory::run()` polls Workflow and Activity Tasks on TrueAsync
+coroutines. It doesn't launch or communicate with a separate application
+server.
 
-Workers are a crucial part of your Temporal application as they're what actually execute the tasks defined in your
-Workflows and Activities. For more information on Workers, see
-[Understanding Temporal](/evaluate/understanding-temporal#workers) and a [deep dive into Workers](/workers).
+## Start the Workflow
 
-### 5. Execute the Workflow
-
-Now that your Worker is running, it's time to start a Workflow Execution.
-
-This final step will validate that everything is working correctly with your file labeled `client.php`.
-
-Create a separate file called `client.php`:
+Create `client.php`:
 
 ```php
 <?php
+
 declare(strict_types=1);
 
+use App\SayHelloWorkflow;
 use Temporal\Client\GRPC\ServiceClient;
 use Temporal\Client\WorkflowClient;
+use Temporal\Client\WorkflowOptions;
 
-ini_set('display_errors', 'stderr');
-require "vendor/autoload.php";
+require __DIR__ . '/vendor/autoload.php';
 
-$client = new WorkflowClient(
-    ServiceClient::create('localhost:7233'),
+$client = WorkflowClient::create(
+    ServiceClient::create('127.0.0.1:7233'),
 );
 
-$workflowStub = $client->newWorkflowStub(\App\SayHelloWorkflow::class);
-$result = $workflowStub->sayHello('Temporal');
+$workflow = $client->newWorkflowStub(
+    SayHelloWorkflow::class,
+    WorkflowOptions::new()->withTaskQueue('greetings'),
+);
 
-echo "Result: {$result}\n";
+echo $workflow->sayHello('Temporal'), "\n";
 ```
 
-While your Worker is still running, open a new terminal and run:
+In another terminal, run:
 
 ```bash
 php client.php
 ```
 
-### Verify Success
+The result is:
 
-If everything is working correctly, you should see:
+```
+Hello, Temporal!
+```
 
-- Worker processing the workflow and activity
-- Output: `Result: Hello, Temporal!`
-- Workflow Execution details in the [Temporal Web UI](http://localhost:8233)
+The first native SDK call starts the TrueAsync scheduler when necessary, so
+top-level Client and Worker scripts don't need an explicit `Async\spawn()`
+wrapper.
 
 <CallToAction href="https://learn.temporal.io/getting_started/php/hello_world_in_php/">
   <h3>Run your first Temporal Application</h3>
-  <p>Create a basic Workflow and run it with the Temporal PHP SDK</p>
+  <p>Create a Workflow and run it with the native TrueAsync PHP SDK.</p>
 </CallToAction>
 
 <CallToAction href="https://learn.temporal.io/courses/">
   <h3>Take a Temporal 101 course</h3>
-  <p>Learn Temporal concepts and build your first application with a guided course</p>
+  <p>Review Temporal concepts and build an application with a guided course.</p>
 </CallToAction>

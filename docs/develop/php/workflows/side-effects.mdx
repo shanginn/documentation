@@ -1,7 +1,7 @@
 ---
 id: side-effects
-title: Side Effects - PHP SDK
-sidebar_label: Side effects
+title: Replace Side Effects in the native PHP SDK
+sidebar_label: Side Effect alternatives
 slug: /develop/php/workflows/side-effects
 toc_max_heading_level: 2
 keywords:
@@ -10,36 +10,59 @@ tags:
   - Side-effects
   - PHP SDK
   - Temporal SDKs
-description: Use Side Effects in PHP to execute non-deterministic code like generating UUIDs or random numbers in a Workflow without compromising its determinism.
+description: Replace unsupported PHP Side Effects with Local Activities or Activities when you run a native TrueAsync Worker.
 ---
 
-## How to use Side Effects in PHP {/* #side-effects */}
+## How to replace Side Effects in PHP {/* #side-effects */}
 
-Side Effects are used to execute non-deterministic code, such as generating a UUID or a random number, without compromising determinism in the Workflow. This is done by storing the results of the Side Effect into the Workflow [Event History](/workflow-execution/event#event-history).
+The native TrueAsync Worker doesn't support Side Effect commands. Don't call
+`Workflow::sideEffect()`, `Workflow::uuid()`, `Workflow::uuid4()`, or
+`Workflow::uuid7()` from a Workflow that runs on this Worker. Although these
+methods remain in the compatibility API, Temporal Core can't persist their
+results as Side Effect markers.
 
-A Side Effect doesn't re-execute during a Replay. Instead, it returns the recorded result from the Workflow Execution Event History.
+Move the nondeterministic operation to a Local Activity or an Activity. Temporal
+records the result in the [Event History](/workflow-execution/event/#event-history)
+and supplies the recorded value during Replay.
 
-Side Effects shouldn't fail. An exception that is thrown from the Side Effect causes failure and retry of the current Workflow Task.
-
-An Activity or a Local Activity can also be used instead of a Side Effect, as its results are also persisted in Workflow Execution History.
-
-:::note
-
-You shouldn't modify the Workflow state inside a Side Effect, because they're not re-executed during Replay. Side Effect functions should only return a value, and that value can be used in Workflow code to alter state.
-
-:::
-
-To use a Side Effect in PHP, use the `Workflow::sideEffect()` function in your Workflow Definition to run non-deterministic code and return a value.
+Use a Local Activity for short operations that don't need a separate Activity
+Worker or Task Queue. For example, generate an identifier in a Local Activity:
 
 ```php
-#[Workflow\WorkflowMethod]
-public function run()
+use Ramsey\Uuid\Uuid;
+use Temporal\Activity\ActivityInterface;
+use Temporal\Activity\ActivityMethod;
+use Temporal\Activity\LocalActivityOptions;
+use Temporal\Workflow;
+
+#[ActivityInterface]
+final class ValueActivities
 {
-    $random = yield Workflow::sideEffect(fn() => random_int(0, 100));
-    if ($random < 50) {
-        // ...
-    } else {
-        // ...
+    #[ActivityMethod]
+    public function newOrderId(): string
+    {
+        return Uuid::uuid4()->toString();
     }
 }
+
+#[Workflow\WorkflowMethod]
+public function run(): \Generator
+{
+    $values = Workflow::newActivityStub(
+        ValueActivities::class,
+        LocalActivityOptions::new()
+            ->withStartToCloseTimeout('5 seconds'),
+    );
+
+    $orderId = yield $values->newOrderId();
+
+    // Use $orderId in deterministic Workflow code.
+}
 ```
+
+Register `ValueActivities` on the same Worker as the Workflow.
+
+Use a regular Activity when the operation calls an external system, needs
+independent routing, or can take longer than a Workflow Task. Activities and
+Local Activities can retry. If an operation also changes external state, make
+it idempotent so a retry doesn't duplicate that change.

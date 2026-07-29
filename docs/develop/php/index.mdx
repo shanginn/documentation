@@ -21,6 +21,10 @@ import * as Components from '@site/src/components';
 
 ## Install and get started
 
+This guide documents the native TrueAsync PHP SDK development build. It runs
+Temporal Core and Workers directly in the PHP process without RoadRunner or the
+PHP gRPC extension.
+
 You can find detailed installation instructions for the PHP SDK in the [Quickstart](/develop/php/set-up-your-local-php).
 
 There's also a short walkthrough of how to use the Temporal primitives (Activities, Workflows, and Workers) to build and run a Temporal application to get you up and running.
@@ -44,7 +48,7 @@ From there, you can dive deeper into any of the Temporal primitives to start bui
 - [Message Passing](/develop/php/workflows/message-passing)
 - [Schedules](/develop/php/workflows/schedules)
 - [Timers](/develop/php/workflows/timers)
-- [Side effects](/develop/php/workflows/side-effects)
+- [Side Effect alternatives](/develop/php/workflows/side-effects)
 - [Versioning](/develop/php/workflows/versioning)
 
 ## [Activities](/develop/php/activities)
@@ -76,8 +80,10 @@ From there, you can dive deeper into any of the Temporal primitives to start bui
 
 - [PHP SDK Quickstart - Setup Guide](/develop/php/set-up-your-local-php)
 - [PHP API Documentation](https://php.temporal.io)
-- [PHP SDK Code Samples](https://github.com/temporalio/samples-php)
-- [PHP SDK GitHub](https://github.com/temporalio/sdk-php)
+- [PHP SDK Code Samples](https://github.com/shanginn/samples-php/tree/true-async)
+- [PHP SDK GitHub](https://github.com/shanginn/sdk-php/tree/true-async)
+- [Native Temporal extension](https://github.com/shanginn/php-temporal)
+- [Temporal Core fork](https://github.com/shanginn/sdk-rust/tree/true-async)
 
 ## Get Connected with the Temporal PHP Community
 

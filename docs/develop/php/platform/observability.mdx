@@ -35,7 +35,8 @@ An appropriate logging level depends on your specific needs.
 During development or troubleshooting, you might use debug or even trace.
 In production, you might use info or warn to avoid excessive log volume.
 
-You can find the log levels supported by `PSR-3` in [their official documentation](https://www.php-fig.org/psr/psr-3/#5-psrlogloglevel). The Temporal SDK core normally uses `WARN` as its default logging level.
+You can find the log levels supported by PSR-3 in
+[the PSR-3 specification](https://www.php-fig.org/psr/psr-3/#5-psrlogloglevel).
 
 To get a PSR-3 compatible logger in your Workflow code, use the [`Workflow::getLogger()`](https://php.temporal.io/classes/Temporal-Workflow.html#method_getLogger) method.
 
@@ -69,11 +70,13 @@ $worker = $factory->newWorker('your-task-queue', WorkerOptions::new()
 );
 ```
 
-### Default Logger
+### How to use the default logger
 
-By default, PHP SDK uses a [`StderrLogger`](https://php.temporal.io/classes/Temporal-Worker-Logger-StderrLogger.html) that outputs log messages to the standard error stream.
-These messages are automatically captured by RoadRunner and incorporated into its logging system with the INFO level, ensuring proper log collection in both development and production environments.
-For more details on RoadRunner's logging capabilities, see the [RoadRunner Logger documentation](https://docs.roadrunner.dev/docs/logging-and-observability/logger).
+By default, the PHP SDK uses
+[`StderrLogger`](https://php.temporal.io/classes/Temporal-Worker-Logger-StderrLogger.html).
+It writes directly to the Worker process's standard error stream. Capture that
+stream with the process supervisor, container runtime, or logging agent that
+runs `php worker.php`.
 
 ### How to provide a custom logger {/* #custom-logger */}
 
@@ -88,6 +91,32 @@ $worker = $workerFactory->newWorker(
     logger: $myLogger,
 );
 ```
+
+The logger runs in the PHP process and doesn't depend on a RoadRunner logging
+plugin.
+
+## How to observe the native transport
+
+The TrueAsync SDK uses Temporal Rust Core for network calls and Worker polls.
+The `Temporal\Client\GRPC` Namespace remains for compatibility, but there is no
+PHP gRPC channel. As a result:
+
+- You don't need `ext-grpc`.
+- PHP gRPC channel statistics and channel-level hooks don't apply.
+- SDK Client interceptors still wrap logical Temporal RPC calls before the
+  native bridge sends them.
+- Temporal Service metrics and Event History remain available independently of
+  the PHP transport.
+
+The current `ext-temporal` development API doesn't expose Rust Core telemetry
+configuration to PHP. Use the PSR-3 Worker logger for application and Workflow
+logs, instrument Activities with your normal PHP observability libraries, and
+collect [Temporal Service metrics](/self-hosted-guide/production-checklist/#scaling-and-metrics)
+or [Temporal Cloud metrics](/cloud/metrics/) for server-side behavior.
+
+Don't perform tracing exports, network logging, or metrics I/O directly from
+Workflow code. Emit deterministic Workflow log calls through
+`Workflow::getLogger()`, or perform external I/O in an Activity.
 
 ## Visibility APIs {/* #visibility */}
 

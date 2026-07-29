@@ -1,7 +1,7 @@
 ---
 id: run-worker-process
 title: Run Worker processes - PHP SDK
-description: Shows how to run Worker processes with the PHP SDK
+description: Run native PHP Worker processes with Temporal Core and TrueAsync.
 sidebar_label: Worker processes
 slug: /develop/php/workers/run-worker-process
 toc_max_heading_level: 3
@@ -11,139 +11,180 @@ tags:
   - Worker
 ---
 
-## How to run Worker Processes {/* #run-a-dev-worker */}
+## How to run a Worker process {/* #run-a-dev-worker */}
 
-The [Worker Process](/workers#worker-process) is where Workflow Functions and Activity Functions are executed.
+A [Worker Process](/workers/#worker-process) executes Workflow and Activity
+Functions. Each Worker Entity polls one [Task Queue](/task-queue) and must
+register every Workflow Type and Activity Type that it can execute.
 
-- Each [Worker Entity](/workers#worker-entity) in the Worker Process must register the exact Workflow Types and Activity Types it may execute.
-- Each Worker Entity must also associate itself with exactly one [Task Queue](/task-queue).
-- Each Worker Entity polling the same Task Queue must be registered with the same Workflow Types and Activity Types.
+The native PHP SDK runs a Worker directly in a PHP CLI process. Temporal Rust
+Core performs the long polls on Tokio threads, and TrueAsync resumes PHP
+coroutines when tasks arrive. There is no RoadRunner process, Goridge socket,
+or PHP gRPC channel.
 
-A [Worker Entity](/workers#worker-entity) is the component within a Worker Process that listens to a specific Task Queue.
-
-Although multiple Worker Entities can be in a single Worker Process, a single Worker Entity Worker Process may be perfectly sufficient.
-For more information, see the [Worker tuning guide](/develop/worker-performance).
-
-A Worker Entity contains a Workflow Worker and/or an Activity Worker, which makes progress on Workflow Executions and Activity Executions, respectively.
-
-The [RoadRunner application server](https://roadrunner.dev/) will launch multiple Temporal PHP Worker processes based on provided `.rr.yaml` configuration.
-
-Each Worker might connect to one or multiple Task Queues.
-Workers poll the _Temporal Service_ for tasks, perform those tasks, and communicate task execution results back to the _Temporal Service_.
-
-Worker code is developed, deployed, and operated by Temporal customers.
-To create a worker use `Temporal\WorkerFactory`:
+Create the Worker with `Temporal\WorkerFactory`:
 
 ```php
 <?php
 
 declare(strict_types=1);
 
+use App\DemoActivity;
+use App\DemoWorkflow;
 use Temporal\WorkerFactory;
+use TrueAsync\Temporal\Core\Connection;
 
-ini_set('display_errors', 'stderr');
-include "vendor/autoload.php";
+require __DIR__ . '/vendor/autoload.php';
 
-// factory initiates and runs task queue specific activity and workflow workers
-$factory = WorkerFactory::create();
+$factory = WorkerFactory::create(
+    connection: new Connection('127.0.0.1:7233'),
+    namespace: 'default',
+);
 
-// Worker that listens on a Task Queue and hosts both workflow and activity implementations.
-$worker = $factory->newWorker();
+$worker = $factory->newWorker('demo-task-queue');
+$worker->registerWorkflowTypes(DemoWorkflow::class);
+$worker->registerActivityImplementations(new DemoActivity());
 
-// Workflows are stateful. So you need a type to create instances.
-$worker->registerWorkflowTypes(App\DemoWorkflow::class);
-
-// Activities are stateless and thread safe. So a shared instance is used.
-$worker->registerActivity(App\DemoActivity::class);
-
-// In case an activity class requires some external dependencies provide a callback - factory
-// that creates or builds a new activity instance. The factory should be a callable which accepts
-// an instance of ReflectionClass with an activity class which should be created.
-$worker->registerActivity(App\DemoActivity::class, fn(ReflectionClass $class) => $container->create($class->getName()));
-
-// start primary loop
 $factory->run();
 ```
 
-You can configure task queue name using first argument of `WorkerFactory`->`newWorker`:
+Start the process with the same TrueAsync PHP executable that loads
+`ext-temporal`:
 
-```php
-$worker = $factory->newWorker('your-task-queue');
+```bash
+php worker.php
 ```
 
-As mentioned preceding, you can create as many Task Queue connections inside a single Worker Process as you need.
+`WorkerFactory::run()` drives the Workflow and Activity poll loops until
+shutdown. If either loop fails, the factory requests shutdown, drains sibling
+loops, finalizes Core, and rethrows the original error.
 
-To configure additional WorkerOptions use `Temporal\Worker\WorkerOptions`:
+## How to register types {/* #register-types */}
+
+All Workers that poll the same Task Queue must register compatible Workflow and
+Activity Types. A task fails when a Worker receives a type that it doesn't
+recognize, but the associated Workflow Execution does not automatically fail.
+
+Register Workflow classes and Activity instances:
+
+```php
+$worker->registerWorkflowTypes(
+    App\OrderWorkflow::class,
+    App\RefundWorkflow::class,
+);
+
+$worker->registerActivityImplementations(
+    new App\OrderActivities($database),
+    new App\RefundActivities($paymentGateway),
+);
+```
+
+You can also register an Activity class and a factory callback when a dependency
+container creates the instance:
+
+```php
+$worker->registerActivity(
+    App\DemoActivity::class,
+    fn(\ReflectionClass $class) => $container->get($class->getName()),
+);
+```
+
+Register a finalizer to release per-invocation resources after an Activity:
+
+```php
+$worker->registerActivityFinalizer(fn() => $entityManager->clear());
+```
+
+## How to poll multiple Task Queues
+
+Create more than one Worker before you call `run()`. The factory runs their
+native Core runtimes concurrently in the same PHP process:
+
+```php
+$orders = $factory->newWorker('orders');
+$orders->registerWorkflowTypes(App\OrderWorkflow::class);
+$orders->registerActivityImplementations(new App\OrderActivities());
+
+$billing = $factory->newWorker('billing');
+$billing->registerWorkflowTypes(App\BillingWorkflow::class);
+$billing->registerActivityImplementations(new App\BillingActivities());
+
+$factory->run();
+```
+
+Don't register more Workers after `WorkerFactory::run()` starts.
+
+## How to configure Worker concurrency
+
+Pass `Temporal\Worker\WorkerOptions` to `newWorker()`:
 
 ```php
 use Temporal\Worker\WorkerOptions;
 
 $worker = $factory->newWorker(
-    'your-task-queue',
+    'orders',
     WorkerOptions::new()
-        ->withMaxConcurrentWorkflowTaskPollers(10)
+        ->withMaxConcurrentActivityExecutionSize(100)
+        ->withMaxConcurrentWorkflowTaskExecutionSize(100)
+        ->withMaxConcurrentActivityTaskPollers(5)
+        ->withMaxConcurrentWorkflowTaskPollers(2)
+        ->withWorkerStopTimeout('10 seconds'),
 );
 ```
 
-Make sure to point the Worker file in application server configuration:
+The native bridge currently maps fixed Activity, Local Activity, and Workflow
+slot counts; Activity and Workflow poller counts; sticky schedule-to-start
+timeout; and graceful shutdown timeout. It rejects unsupported `WorkerOptions`
+with an `InvalidArgumentException` instead of silently ignoring them.
 
-```yaml
-rpc:
-  listen: tcp://127.0.0.1:6001
+For general tuning guidance, see [Worker performance](/develop/worker-performance).
 
-server:
-  command: 'php worker.php'
+## How to stop a Worker
 
-temporal:
-  address: 'temporal:7233'
-  activities:
-    num_workers: 10
-```
-
-> You can serve HTTP endpoints using the same server setup.
-
-To provide the [API key](/cloud/api-keys) to RoadRunner use a `ServiceCredentials` DTO when creating the WorkerFactory:
+Call `WorkerFactory::shutdown()` from another coroutine or a process signal
+handler:
 
 ```php
-use Temporal\Worker\ServiceCredentials;
+pcntl_async_signals(true);
+pcntl_signal(SIGTERM, static fn() => $factory->shutdown());
+pcntl_signal(SIGINT, static fn() => $factory->shutdown());
 
-$workerFactory = \Temporal\WorkerFactory::create(
-    credentials: ServiceCredentials::create()->withApiKey('your-api-key'),
+$factory->run();
+```
+
+Shutdown asks each Core Worker to stop polling, waits for enabled poll loops and
+in-flight Activities to drain, and finalizes each native Worker once.
+
+## How to connect a Worker to Temporal Cloud
+
+Create the native connection with TLS and an API key, then pass it to the
+factory:
+
+```php
+use Temporal\WorkerFactory;
+use TrueAsync\Temporal\Core\Connection;
+
+$apiKey = getenv('TEMPORAL_API_KEY');
+if (!is_string($apiKey) || $apiKey === '') {
+    throw new RuntimeException('TEMPORAL_API_KEY is required.');
+}
+
+$connection = new Connection(
+    address: '<namespace>.<account>.tmprl.cloud:7233',
+    apiKey: $apiKey,
+    tls: true,
+);
+
+$factory = WorkerFactory::create(
+    connection: $connection,
+    namespace: '<namespace>.<account>',
 );
 ```
 
-[How to configure connection to a Temporal Cloud](/develop/php/client/temporal-client#connect-to-temporal-cloud)
+You can also provide `tlsClientCert` and `tlsClientPrivateKey` for mTLS. Pass
+`tlsServerRootCaCert` when the server uses a root CA that isn't in the system
+trust store.
+Keep credentials outside source control.
 
-### How to register types {/* #register-types */}
-
-All Workers listening to the same Task Queue name must be registered to handle the exact same Workflows Types and Activity Types.
-
-If a Worker polls a Task for a Workflow Type or Activity Type it does not know about, it fails that Task.
-However, the failure of the Task does not cause the associated Workflow Execution to fail.
-
-Worker listens on a Task Queue and hosts both Workflow and Activity implementations:
-
-```php
-// Workflows are stateful. So you need a type to create instances:
-$worker->registerWorkflowTypes(App\DemoWorkflow::class);
-// Activities are stateless and thread safe:
-$worker->registerActivity(App\DemoActivity::class);
-```
-
-In case an activity class requires some external dependencies provide a callback - factory
-that creates or builds a new activity instance. The factory should be a callable which accepts
-an instance of ReflectionClass with an activity class which should be created.
-
-```php
-$worker->registerActivity(
-    App\DemoActivity::class,
-    fn(ReflectionClass $class) => $container->create($class->getName())
-);
-```
-
-If you want to clean up some resources after activity is done, you may register a finalizer. This callback is called
-after each activity invocation:
-
-```php
-$worker->registerActivityFinalizer(fn() => $kernel->shutdown());
-```
+For Client configuration, see
+[Connect to Temporal Cloud](/develop/php/client/temporal-client/#connect-to-temporal-cloud).

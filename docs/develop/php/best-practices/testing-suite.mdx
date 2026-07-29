@@ -2,7 +2,7 @@
 id: testing-suite
 title: Testing - PHP SDK
 sidebar_label: Testing
-description: The Temporal Application Testing section explains frameworks for Workflow and integration testing, including end-to-end, integration, unit tests, and how to mock Activities in a PHP environment.
+description: Test PHP Activities and Workflows with native TrueAsync Workers, time skipping, and offline Event History replay.
 toc_max_heading_level: 4
 keywords:
   - php
@@ -13,239 +13,218 @@ tags:
   - Temporal SDKs
 ---
 
-The Testing section of the Temporal Application development guide describes the frameworks that facilitate Workflow and integration testing.
+Use a mix of:
 
-In the context of Temporal, you can create these types of automated tests:
+- **Unit tests** for Activity code and deterministic domain logic.
+- **Integration tests** with a Temporal test server, a native Worker, and a
+  Client.
+- **End-to-end tests** against the same type of Temporal Service that you use
+  outside tests.
+- **Replay tests** to check that changed Workflow Definitions remain
+  compatible with existing Event Histories.
 
-- **End-to-end:** Running a Temporal Server and Worker with all its Workflows and Activities; starting and interacting with Workflows from a Client.
-- **Integration:** Anything between end-to-end and unit testing.
-  - Running Activities with mocked Context and other SDK imports (and usually network requests).
-  - Running Workers with mock Activities, and using a Client to start Workflows.
-  - Running Workflows with mocked SDK imports.
-- **Unit:** Running a piece of Workflow or Activity code (a function or method) and mocking any code it calls.
+Most Workflow behavior is best covered by integration tests. The Temporal test
+server supports time skipping, so a Workflow timer that represents days can
+finish in seconds of wall-clock time.
 
-We generally recommend writing the majority of your tests as integration tests.
+## How to test Activities {/* #test-activities */}
 
-Because the test server supports skipping time, use the test server for both end-to-end and integration tests with Workers.
+An Activity is ordinary PHP code. Instantiate the class, pass test doubles for
+its dependencies, and call the method directly when you don't need Activity
+context, Heartbeats, cancellation, or retries.
 
-## Testing Activities {/* #test-activities */}
+Use an integration test when behavior depends on those Temporal features.
+Register the Activity implementation on a native testing Worker and exercise it
+through a Workflow.
 
-An Activity can be tested with a mock Activity environment, which provides a way to mock the Activity context, listen to Heartbeats, and cancel the Activity.
-This behavior allows you to test the Activity in isolation by calling it directly, without needing to create a Worker to run the Activity.
+## How to mock Activities {/* #mock-activities */}
 
-## Testing Workflows {/* #test-workflows */}
+`Temporal\Testing\WorkerFactory` decorates the native Worker with in-process
+Activity mocking. It doesn't use RoadRunner Key-Value storage.
 
-### How to mock Activities {/* #mock-activities */}
-
-Mock the Activity invocation when unit testing your Workflows.
-
-When integration testing Workflows with a Worker, you can mock Activities by providing mock Activity implementations to the Worker.
-
-**RoadRunner config**
-
-To mock an Activity in PHP, use [RoadRunner Key-Value storage](https://github.com/spiral/roadrunner-kv) and add the following lines to your `tests/.rr.test.yaml` file.
-
-```yaml
-# tests/.rr.test.yaml
-kv:
-  test:
-    driver: memory
-    config:
-      interval: 10
-```
-
-If you want to be able to mock Activities, use `WorkerFactory` from the `Temporal\Testing` Namespace
-in your PHP Worker:
+Create one cache and pass it to both the testing factory and `ActivityMocker`:
 
 ```php
-// worker.test.php
+use Temporal\Testing\ActivityMocker;
 use Temporal\Testing\WorkerFactory;
+use Temporal\Worker\ActivityInvocationCache\InMemoryActivityInvocationCache;
+use TrueAsync\Temporal\Core\Connection;
 
-$factory = WorkerFactory::create();
-$worker = $factory->newWorker();
+$cache = new InMemoryActivityInvocationCache();
+$activityMocks = new ActivityMocker($cache);
 
+$factory = WorkerFactory::create(
+    activityCache: $cache,
+    connection: new Connection('127.0.0.1:7233'),
+);
+
+$worker = $factory->newWorker('tests');
 $worker->registerWorkflowTypes(MyWorkflow::class);
-$worker->registerActivity(MyActivity::class);
-$factory->run();
+$worker->registerActivityImplementations(new MyActivities());
 ```
 
-Then, in your tests to mock an Activity, use the`ActivityMocker` class.
-
-Assume we have the following Activity:
+Set expectations before you start the Workflow:
 
 ```php
-#[ActivityInterface(prefix: "SimpleActivity.")]
-interface SimpleActivityInterface
-{
-    #[ActivityMethod('doSomething')]
-    public function doSomething(string $input): string;
+$activityMocks->expectCompletion('Payments.charge', 'approved');
+$activityMocks->expectFailure(
+    'Payments.refund',
+    new \LogicException('refund unavailable'),
+);
 ```
 
-To mock it in the test, you can do this:
+Run the factory in a sibling coroutine when the test Client shares the PHP
+process:
 
 ```php
-final class SimpleWorkflowTestCase extends TestCase
-{
-    private WorkflowClient $workflowClient;
-    private ActivityMocker $activityMocks;
+$workerRun = Async\spawn(fn() => $factory->run());
 
-    protected function setUp(): void
-    {
-        $this->workflowClient = new WorkflowClient(ServiceClient::create('localhost:7233'));
-        $this->activityMocks = new ActivityMocker();
-
-        parent::setUp();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->activityMocks->clear();
-        parent::tearDown();
-    }
-
-    public function testWorkflowReturnsUpperCasedInput(): void
-    {
-        $this->activityMocks->expectCompletion('SimpleActivity.doSomething', 'world');
-        $workflow = $this->workflowClient->newWorkflowStub(SimpleWorkflow::class);
-        $run = $this->workflowClient->start($workflow, 'hello');
-        $this->assertSame('world', $run->getResult('string'));
-    }
+try {
+    $run = $workflowClient->start($workflow, 'order-42');
+    self::assertSame('approved', $run->getResult('string'));
+} finally {
+    $factory->shutdown();
+    Async\await($workerRun);
+    $activityMocks->clear();
 }
 ```
 
-In the preceding test case, we do the following:
+When the Worker runs as a separate PHP process, use real test Activities or
+another process-safe test double. An in-memory mock cache isn't shared across
+processes.
 
-1. Instantiate `ActivityMocker` in the `setUp()` method of the test.
-2. Clear the cache after each test in `tearDown()`.
-3. Mock an Activity call to return a string `world`.
+## How to start the test server and Worker {/* #setting-up */}
 
-To mock a failure, use the `expectFailure()` method:
+`Temporal\Testing\Environment` expects a `temporal-test-server` executable in
+the test working directory. In an SDK checkout, run `composer get:binaries` to
+download it, then copy or expose that executable in your project. You can also
+configure the SDK's `internal/dload` dependency in the project and run the
+equivalent download there.
 
-```php
-$this->activityMocks->expectFailure('SimpleActivity.echo', new \LogicException('something went wrong'));
-```
-
-### How to skip time {/* #skip-time */}
-
-Some long-running Workflows can persist for months or even years.
-Implementing the test framework allows your Workflow code to skip time and complete your tests in seconds rather than the Workflow's specified amount.
-
-For example, if you have a Workflow sleep for a day, or have an Activity failure with a long retry interval, you don't need to wait the entire length of the sleep period to test whether the sleep function works.
-Instead, test the logic that happens after the sleep by skipping forward in time and complete your tests in a timely manner.
-
-The test framework included in most SDKs is an in-memory implementation of Temporal Server that supports skipping time.
-Time is a global property of an instance of `TestWorkflowEnvironment`: skipping time (either automatically or manually) applies to all currently running tests.
-If you need different time behaviors for different tests, run your tests in a series or with separate instances of the test server.
-For example, you could run all tests with automatic time skipping in parallel, and then all tests with manual time skipping in series, and then all tests without time skipping in parallel.
-
-#### Set up time skipping {/* #setting-up */}
-
-1. In the `tests` folder, create `bootstrap.php` with the following contents:
+Create `tests/bootstrap.php`:
 
 ```php
+<?php
+
 declare(strict_types=1);
-
-require __DIR__ . '/../vendor/autoload.php';
 
 use Temporal\Testing\Environment;
 
+require __DIR__ . '/../vendor/autoload.php';
+
 $environment = Environment::create();
-$environment->start();
-register_shutdown_function(fn () => $environment->stop());
-```
-
-If you don't want to run the test server with all of your tests, you can add a condition to start a test only if the `RUN_TEMPORAL_TEST_SERVER` environment variable is present:
-
-```php
-if (getenv('RUN_TEMPORAL_TEST_SERVER') !== false) {
-    $environment = Environment::create();
-    $environment->start('./rr serve -c .rr.silent.yaml --workflow-id tests');
-    register_shutdown_function(fn() => $environment->stop());
-}
-```
-
-2. Add `bootstrap.php` and the `TEMPORAL_ADDRESS` environment variable to `phpunit.xml`:
-
-```xml
-<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/9.3/phpunit.xsd"
-         bootstrap="tests/bootstrap.php"
->
-    <php>
-        <env name="TEMPORAL_ADDRESS" value="127.0.0.1:7233" />
-    </php>
-</phpunit>
-```
-
-3. Add the test server executable to `.gitignore`:
-
-```gitignore
-temporal-test-server
-```
-
-## How to Replay a Workflow Execution {/* #replay */}
-
-Replay recreates the exact state of a Workflow Execution.
-You can replay a Workflow from the beginning of its Event History.
-
-Replay succeeds only if the [Workflow Definition](/workflow-definition) is compatible with the provided history from a deterministic point of view.
-
-When you test changes to your Workflow Definitions, we recommend doing the following as part of your CI checks:
-
-1. Determine which Workflow Types or Task Queues (or both) will be targeted by the Worker code under test.
-2. Download the Event Histories of a representative set of recent open and closed Workflows from each Task Queue, either programmatically using the SDK client or via the Temporal CLI.
-3. Run the Event Histories through replay.
-4. Fail CI if any error is encountered during replay.
-
-The following are examples of fetching and replaying Event Histories:
-
-To replay Workflow Executions, use the `\Temporal\Testing\Replay\WorkflowReplayer` class.
-
-In the following example, Event Histories are fetching from the Temporal, and then replayed.
-If the Workflow is non-deterministic, a `NonDeterministicWorkflowException` will be thrown.
-Note that this requires [Advanced Visibility](/visibility#advanced-visibility) to be enabled.
-
-```php
-/**
- * We assume you already have a WorkflowClient and WorkflowReplayer in scope.
- * @var \Temporal\Client\WorkflowClientInterface $workflowClient
- * @var \Temporal\Testing\Replay\WorkflowReplayer $replayer
- */
-
-// Find all workflow executions of type "MyWorkflow" and task queue "MyTaskQueue".
-$executions = $workflowClient->listWorkflowExecutions(
-    "WorkflowType='MyWorkflow' AND TaskQueue='MyTaskQueue'"
+$environment->startTemporalTestServer();
+$environment->startWorker(
+    command: [PHP_BINARY, __DIR__ . '/worker.php'],
+    envs: [
+        'TEMPORAL_ADDRESS' => (string) $environment->command->address,
+        'TEMPORAL_NAMESPACE' => (string) $environment->command->namespace,
+    ],
 );
 
-// Replay each workflow execution.
-foreach ($executions as $executionInfo) {
-    try {
-        $replayer->replayFromServer(
-            workflowType: $executionInfo->type->name,
-            execution: $executionInfo->execution,
-        );
-    } catch (\Temporal\Testing\Replay\Exception\ReplayerException $e) {
-        // Handle a replay error.
-    }
+register_shutdown_function(static fn() => $environment->stop());
+```
+
+The Worker command is a normal PHP script that creates
+`Temporal\WorkerFactory`, registers types, and calls `run()`. There is no
+`.rr.yaml` file or application-server process.
+
+Set `tests/bootstrap.php` as the PHPUnit bootstrap file. Don't start more than
+one test server on the same address.
+
+## How to skip time {/* #skip-time */}
+
+`Environment::startTemporalTestServer()` starts the test server with time
+skipping enabled. Use `Temporal\Testing\TestService` when a test must control
+the virtual clock:
+
+```php
+use Temporal\Testing\TestService;
+
+$testService = TestService::create(
+    getenv('TEMPORAL_ADDRESS') ?: '127.0.0.1:7233',
+);
+
+$testService->lockTimeSkipping();
+
+try {
+    $run = $workflowClient->start($workflow);
+
+    // Let the server advance virtual time by one hour, then lock it again.
+    $testService->unlockTimeSkippingWithSleep(3600);
+
+    self::assertSame('done', $run->getResult('string'));
+} finally {
+    $testService->unlockTimeSkipping();
 }
 ```
 
-In the next example, an Event History is loaded from a JSON file, and the maximum number of replayed Events is limited to 42.
+Balance every `lockTimeSkipping()` with `unlockTimeSkipping()`. The lock
+counter belongs to the test server, so tests that manipulate it concurrently
+can affect each other. Run clock-owning tests serially or give them separate
+test servers.
+
+For delayed Signals or other client actions, use
+`Temporal\Testing\DelayedCallbackScheduler`. It advances the test clock to each
+registered offset and invokes the callback:
+
+```php
+use Temporal\Testing\DelayedCallbackScheduler;
+
+$scheduler = new DelayedCallbackScheduler($workflowClient, $testService);
+$scheduler
+    ->signalAfter(30, 'approve', 'reviewer-1')
+    ->start($workflow);
+```
+
+## How to replay a Workflow Execution {/* #replay */}
+
+Replay checks a Workflow Definition against an existing Event History. Add
+representative histories from open and closed Workflow Executions to CI before
+you deploy a Workflow code change.
+
+The TrueAsync SDK uses the native Core replay Worker. Replaying an in-memory
+`History` or a JSON file doesn't connect to a Temporal Service and doesn't
+start a Worker process:
+
+```php
+use Temporal\Testing\Replay\WorkflowReplayer;
+
+$replayer = new WorkflowReplayer(
+    workflowTypes: [MyWorkflow::class],
+);
+
+$replayer->replayHistory($history);
+```
+
+Replay a JSON history exported from the Web UI or Temporal CLI:
 
 ```php
 $replayer->replayFromJSON(
     workflowType: 'MyWorkflow',
-    path: 'history.json',
-    lastEventId: 42,  // optional
+    path: 'tests/histories/my-workflow.json',
 );
 ```
 
-You can download a Event History using PHP, and then replay it from a memorized History object:
+To fetch and replay from a Temporal Service, pass a Client to the replayer:
 
 ```php
-$history = $this->workflowClient->getWorkflowHistory(
-    execution: $run->getExecution(),
-)->getHistory();
+$replayer = new WorkflowReplayer(
+    workflowClient: $workflowClient,
+    workflowTypes: [MyWorkflow::class],
+);
 
-(new WorkflowReplayer())->replayHistory($history);
+$replayer->replayFromServer(
+    workflowType: 'MyWorkflow',
+    execution: $execution,
+);
 ```
+
+An incompatible command sequence raises
+`Temporal\Testing\Replay\Exception\NonDeterministicWorkflowException`. Treat
+any `ReplayerException` as a failed replay gate unless the test explicitly
+expects that failure.
+
+Replay executes Workflow code but not external Activities. It uses the same
+Workflow activation codec as the live native Worker, which makes it suitable
+for detecting changes that alter deterministic commands.

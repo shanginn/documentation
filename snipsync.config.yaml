@@ -1,8 +1,9 @@
 origins:
   - owner: temporalio
     repo: temporal
-  - owner: temporalio
+  - owner: shanginn
     repo: samples-php
+    ref: true-async
   - owner: temporalio
     repo: samples-typescript
   - owner: temporalio
