@@ -482,6 +482,16 @@ const developPhpCategory = {
       },
       {
         type: 'category',
+        label: 'Nexus',
+        collapsed: true,
+        link: {
+          type: 'doc',
+          id: 'develop/php/nexus/index',
+        },
+        items: ['develop/php/nexus/quickstart', 'develop/php/nexus/feature-guide'],
+      },
+      {
+        type: 'category',
         label: 'Platform',
         collapsed: true,
         link: {
@@ -1962,4 +1972,3 @@ module.exports = {
     'tctl-v1/workflow',
   ],
 };
-

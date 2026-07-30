@@ -1,0 +1,53 @@
+---
+id: index
+title: Nexus - PHP SDK
+sidebar_label: Nexus
+description: Use Temporal Nexus from the native TrueAsync PHP SDK development fork.
+toc_max_heading_level: 4
+keywords:
+  - nexus
+  - php
+  - trueasync
+tags:
+  - Nexus
+  - PHP SDK
+  - Temporal SDKs
+---
+
+:::caution Development build
+
+This section documents the
+[`shanginn/sdk-php` `true-async` branch](https://github.com/shanginn/sdk-php/tree/true-async).
+Install it as `temporal/sdk:dev-true-async`. These APIs aren't part of a
+released upstream Temporal PHP SDK.
+
+:::
+
+## Use Temporal Nexus with native PHP Workers
+
+[Temporal Nexus](/nexus) connects Temporal Applications through a Nexus
+Endpoint, a Service contract, and one or more Operations. The caller Workflow
+can be in a different Namespace from the PHP Worker that handles the Operation.
+
+The TrueAsync fork polls and completes Nexus Tasks through `ext-temporal` and
+Temporal Core. The handler runs in the PHP Worker process:
+
+```text
+caller Workflow
+    -> Nexus Endpoint
+        -> handler Namespace and Task Queue
+            -> Temporal Core
+                -> ext-temporal
+                    -> TrueAsync PHP Nexus handler
+```
+
+This execution path doesn't use RoadRunner, Goridge, or the PHP gRPC extension.
+
+- Follow the [PHP Nexus quickstart](/develop/php/nexus/quickstart) to run a
+  Workflow-backed Operation across two Namespaces.
+- Use the [PHP Nexus feature guide](/develop/php/nexus/feature-guide) for
+  synchronous Operations, timeouts, cancellation, failures, headers, and
+  deployment guidance.
+- Browse the
+  [TrueAsync PHP samples](https://github.com/shanginn/samples-php/tree/true-async)
+  and pin the samples, SDK, and native extension to compatible revisions.

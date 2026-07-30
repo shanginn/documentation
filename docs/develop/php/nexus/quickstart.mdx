@@ -1,0 +1,304 @@
+---
+id: quickstart
+title: Nexus PHP quickstart
+sidebar_label: Quickstart
+description: Build and call a Workflow-backed Nexus Operation with the native TrueAsync PHP SDK fork.
+keywords:
+  - nexus
+  - php
+  - quickstart
+  - trueasync
+tags:
+  - Nexus
+  - PHP SDK
+  - setup
+  - getting started
+---
+
+# Nexus PHP quickstart
+
+[Temporal Nexus](/evaluate/nexus) connects Temporal Applications within and
+across Namespaces. In this quickstart, a caller Workflow invokes a Nexus
+Operation that starts a backing Workflow in another Namespace.
+
+:::caution Development build
+
+This quickstart requires `temporal/sdk:dev-true-async` from
+[`shanginn/sdk-php`](https://github.com/shanginn/sdk-php/tree/true-async).
+It uses `ext-temporal` and Temporal Core directly. It doesn't use RoadRunner.
+These APIs aren't part of a released upstream Temporal PHP SDK.
+
+:::
+
+## Before you begin
+
+Complete the [PHP SDK quickstart](/develop/php/set-up-your-local-php). Use the
+same PHP 8.6 or later TrueAsync executable for Composer, the handler Worker, the
+caller Worker, and the starter.
+
+Use Temporal Server 1.31 or later with this development build. Start the local
+Temporal Service:
+
+```bash
+temporal server start-dev
+```
+
+The command creates the `default` Namespace. Create a caller Namespace and an
+Endpoint that targets the handler Task Queue:
+
+```bash
+temporal operator namespace create --namespace nexus-caller
+
+temporal operator nexus endpoint create \
+  --name greeting-endpoint \
+  --target-namespace default \
+  --target-task-queue greeting-handler
+```
+
+## Define the Nexus Service
+
+Create `src/Nexus/GreetingService.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Nexus;
+
+use Temporal\Client\WorkflowOptions;
+use Temporal\Nexus\Attribute\AsyncOperation;
+use Temporal\Nexus\Attribute\Service;
+use Temporal\Nexus\Nexus;
+use Temporal\Nexus\WorkflowHandle;
+
+#[Service(name: 'greeting.v1')]
+final class GreetingService
+{
+    #[AsyncOperation(name: 'hello', output: 'string')]
+    public function hello(string $name): WorkflowHandle
+    {
+        return WorkflowHandle::fromWorkflowMethod(
+            GreetingHandlerWorkflow::class,
+            WorkflowOptions::new()
+                ->withWorkflowId(Nexus::getStartDetails()->requestId),
+            $name,
+        );
+    }
+}
+```
+
+The Service and Operation names are wire contracts. Give them explicit names so
+renaming a PHP class or method doesn't change the contract.
+
+The Nexus request identifier is stable across Start Operation retries. Using it
+as the backing Workflow Id makes repeated delivery resolve to the same Workflow
+Execution.
+
+## Define the backing Workflow
+
+Create `src/Nexus/GreetingHandlerWorkflow.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Nexus;
+
+use Carbon\CarbonInterval;
+use Temporal\Workflow;
+use Temporal\Workflow\WorkflowInterface;
+use Temporal\Workflow\WorkflowMethod;
+
+#[WorkflowInterface]
+final class GreetingHandlerWorkflow
+{
+    #[WorkflowMethod(name: 'Nexus_GreetingHandler')]
+    public function run(string $name): \Generator
+    {
+        yield Workflow::timer(CarbonInterval::milliseconds(100));
+
+        return "Hello, {$name}!";
+    }
+}
+```
+
+Workflow-backed Operations can run longer than a single Nexus request and can
+receive cancellation. Keep the backing Workflow deterministic.
+
+## Run the handler Worker
+
+Create `handler-worker.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use App\Nexus\GreetingHandlerWorkflow;
+use App\Nexus\GreetingService;
+use Temporal\Client\ClientOptions;
+use Temporal\Client\GRPC\ServiceClient;
+use Temporal\Client\WorkflowClient;
+use Temporal\WorkerFactory;
+use TrueAsync\Temporal\Core\Connection;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$workflowClient = WorkflowClient::create(
+    ServiceClient::create('127.0.0.1:7233'),
+    (new ClientOptions())->withNamespace('default'),
+);
+
+$factory = WorkerFactory::create(
+    client: $workflowClient,
+    connection: new Connection('127.0.0.1:7233'),
+    namespace: 'default',
+);
+
+$worker = $factory->newWorker('greeting-handler');
+$worker->registerWorkflowTypes(GreetingHandlerWorkflow::class);
+$worker->registerNexusServiceImplementation(new GreetingService());
+
+$factory->run();
+```
+
+The Workflow Client and the handler Worker use the Endpoint's target Namespace.
+The Worker Factory enables Core's Nexus poller when it finds a registered Nexus
+Service.
+
+Start the handler:
+
+```bash
+php handler-worker.php
+```
+
+## Define the caller Workflow
+
+Create `src/Nexus/GreetingCallerWorkflow.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Nexus;
+
+use Carbon\CarbonInterval;
+use Temporal\Workflow;
+use Temporal\Workflow\NexusOperationOptions;
+use Temporal\Workflow\WorkflowInterface;
+use Temporal\Workflow\WorkflowMethod;
+
+#[WorkflowInterface]
+final class GreetingCallerWorkflow
+{
+    #[WorkflowMethod(name: 'Nexus_GreetingCaller')]
+    public function run(string $name): \Generator
+    {
+        $service = Workflow::newNexusServiceStub(
+            GreetingService::class,
+            NexusOperationOptions::new()
+                ->withEndpoint('greeting-endpoint')
+                ->withScheduleToCloseTimeout(CarbonInterval::seconds(30)),
+        );
+
+        return yield $service->hello($name);
+    }
+}
+```
+
+Creating and calling a Nexus Service stub emits deterministic Workflow
+Commands. Keep Endpoint, timeout, header, and cancellation choices
+deterministic.
+
+## Run the caller Worker
+
+Create `caller-worker.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use App\Nexus\GreetingCallerWorkflow;
+use Temporal\WorkerFactory;
+use TrueAsync\Temporal\Core\Connection;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$factory = WorkerFactory::create(
+    connection: new Connection('127.0.0.1:7233'),
+    namespace: 'nexus-caller',
+);
+
+$factory
+    ->newWorker('greeting-caller')
+    ->registerWorkflowTypes(GreetingCallerWorkflow::class);
+
+$factory->run();
+```
+
+Start the caller Worker in another terminal:
+
+```bash
+php caller-worker.php
+```
+
+## Start the caller Workflow
+
+Create `start.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use App\Nexus\GreetingCallerWorkflow;
+use Temporal\Client\ClientOptions;
+use Temporal\Client\GRPC\ServiceClient;
+use Temporal\Client\WorkflowClient;
+use Temporal\Client\WorkflowOptions;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$client = WorkflowClient::create(
+    ServiceClient::create('127.0.0.1:7233'),
+    (new ClientOptions())->withNamespace('nexus-caller'),
+);
+
+$workflow = $client->newWorkflowStub(
+    GreetingCallerWorkflow::class,
+    WorkflowOptions::new()
+        ->withWorkflowId('greeting-' . bin2hex(random_bytes(8)))
+        ->withTaskQueue('greeting-caller'),
+);
+
+echo $workflow->run('Temporal'), PHP_EOL;
+```
+
+Run the starter:
+
+```bash
+php start.php
+```
+
+The result is:
+
+```text
+Hello, Temporal!
+```
+
+Open the [Temporal Web UI](http://localhost:8233) and inspect the caller
+Workflow. A Workflow-backed Operation normally records
+`NexusOperationScheduled`, `NexusOperationStarted`, and
+`NexusOperationCompleted` events.
+
+## Learn more
+
+- Use the [PHP Nexus feature guide](/develop/php/nexus/feature-guide) to
+  configure cancellation, timeouts, failures, and headers.
+- Read about the [Nexus Operation lifecycle](/nexus/operations).
+- Browse the
+  [TrueAsync PHP samples](https://github.com/shanginn/samples-php/tree/true-async).

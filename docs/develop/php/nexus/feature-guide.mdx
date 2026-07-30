@@ -1,0 +1,287 @@
+---
+id: feature-guide
+title: Temporal Nexus - PHP SDK feature guide
+sidebar_label: Feature guide
+description: Implement Temporal Nexus Services and Operations with the native TrueAsync PHP SDK development fork.
+toc_max_heading_level: 4
+keywords:
+  - temporal
+  - nexus
+  - php
+  - trueasync
+tags:
+  - Nexus
+  - PHP SDK
+---
+
+Use [Temporal Nexus](/nexus) to connect Temporal Applications through a stable
+Service contract. A Nexus Endpoint routes calls from a caller Workflow to a
+handler Namespace and Task Queue.
+
+:::caution Development build
+
+This guide documents
+[`shanginn/sdk-php` on `true-async`](https://github.com/shanginn/sdk-php/tree/true-async).
+Install it as `temporal/sdk:dev-true-async` with the matching
+`ext-temporal` build. These APIs aren't part of a released upstream Temporal
+PHP SDK.
+
+:::
+
+## Understand the native execution path
+
+The TrueAsync Worker uses Temporal Core's typed Nexus poll and completion APIs
+through [`ext-temporal`](https://github.com/shanginn/php-temporal). The
+extension exposes native `pollNexusTask()` and `completeNexusTask()` methods.
+Core performs network polling on its Tokio runtime and resumes the PHP
+coroutine when a Nexus Task arrives.
+
+There is no RoadRunner process, Goridge socket, or PHP gRPC extension in this
+Worker path. The public PHP Service and Workflow APIs stay above the native
+transport boundary.
+
+Use Temporal Server 1.31 or later for the timeout and failure behavior described
+in this guide.
+
+## Define a Nexus Service contract
+
+Apply `#[Service]` to an interface or implementation class and `#[Operation]`
+or `#[AsyncOperation]` to each Operation:
+
+```php
+use Temporal\Nexus\Attribute\Operation;
+use Temporal\Nexus\Attribute\Service;
+
+#[Service(name: 'inventory.v1')]
+interface InventoryService
+{
+    #[Operation(name: 'lookup')]
+    public function lookup(string $sku): string;
+}
+```
+
+Use explicit Service and Operation names. They are durable wire contracts, while
+PHP class and method names are implementation details.
+
+A Nexus Operation accepts zero or one input value. Use a data transfer object
+when the contract has multiple logical inputs. Caller and handler Workers must
+use compatible Data Converters and Payload Codecs.
+
+## Implement a synchronous Operation
+
+Implement a synchronous contract method with an ordinary PHP method:
+
+```php
+final class InventoryServiceImpl implements InventoryService
+{
+    public function lookup(string $sku): string
+    {
+        return $this->inventory->lookup($sku);
+    }
+}
+```
+
+A synchronous Operation must finish within the current Nexus request deadline.
+Use it for bounded work such as a Query or Update that can complete before that
+deadline. Use a Workflow-backed Operation for durable, long-running, retryable,
+or cancellable work.
+
+## Implement a Workflow-backed Operation
+
+An `#[AsyncOperation]` can return `Temporal\Nexus\WorkflowHandle`. The `output`
+attribute declares the eventual result type:
+
+```php
+use Temporal\Client\WorkflowOptions;
+use Temporal\Nexus\Attribute\AsyncOperation;
+use Temporal\Nexus\Attribute\Service;
+use Temporal\Nexus\Nexus;
+use Temporal\Nexus\WorkflowHandle;
+
+#[Service(name: 'fulfillment.v1')]
+final class FulfillmentService
+{
+    #[AsyncOperation(name: 'ship', output: 'string')]
+    public function ship(string $orderReference): WorkflowHandle
+    {
+        return WorkflowHandle::fromWorkflowMethod(
+            ShipmentWorkflow::class,
+            WorkflowOptions::new()
+                ->withWorkflowId(Nexus::getStartDetails()->requestId),
+            $orderReference,
+        );
+    }
+}
+```
+
+Start delivery is at least once. The request identifier remains stable across
+retries, so it is a suitable default Workflow Id for one backing Workflow per
+Nexus request. Use a business identifier and an intentional Workflow Id
+conflict policy when multiple callers should attach to the same Workflow.
+
+Don't parse or expose the opaque Operation token generated for the backing
+Workflow.
+
+## Register Nexus handlers in a Worker
+
+Register each Service implementation and its backing Workflows on the
+Endpoint's target Task Queue:
+
+```php
+$factory = WorkerFactory::create(
+    client: $workflowClient,
+    connection: new TrueAsync\Temporal\Core\Connection('127.0.0.1:7233'),
+    namespace: 'fulfillment',
+);
+
+$worker = $factory->newWorker('fulfillment-handler');
+$worker->registerWorkflowTypes(ShipmentWorkflow::class);
+$worker->registerNexusServiceImplementation(new FulfillmentService());
+
+$factory->run();
+```
+
+Pass a Workflow Client to `WorkerFactory::create()` when a registered Operation
+starts a backing Workflow. Its Namespace must match the handler Worker's
+Namespace.
+
+Nexus, Workflow, and Activity processing can share one native PHP Worker.
+Register every type before calling `WorkerFactory::run()`.
+
+## Call a Nexus Service from a Workflow
+
+Create a typed stub inside Workflow code:
+
+```php
+use Carbon\CarbonInterval;
+use Temporal\Workflow;
+use Temporal\Workflow\NexusOperationCancellationType;
+use Temporal\Workflow\NexusOperationOptions;
+
+$service = Workflow::newNexusServiceStub(
+    FulfillmentService::class,
+    NexusOperationOptions::new()
+        ->withEndpoint('fulfillment-production')
+        ->withScheduleToCloseTimeout(CarbonInterval::minutes(2))
+        ->withScheduleToStartTimeout(CarbonInterval::seconds(20))
+        ->withStartToCloseTimeout(CarbonInterval::seconds(90))
+        ->withCancellationType(NexusOperationCancellationType::WaitCompleted),
+);
+
+$result = yield $service->ship($orderReference);
+```
+
+Always set an Endpoint and a Schedule-to-Close timeout. Use
+`Workflow::newUntypedNexusOperationStub()` only when a PHP contract cannot know
+the Service and Operation names.
+
+## Configure Nexus timeouts
+
+Timeouts are part of the caller's durable Workflow command:
+
+| Timeout | Scope |
+|---|---|
+| Schedule-to-Close | The complete Operation lifecycle, including retries |
+| Schedule-to-Start | Time waiting for a handler before a synchronous result or asynchronous start |
+| Start-to-Close | Time after an asynchronous Operation starts |
+| Request deadline | One handler Start or Cancel request |
+
+Start-to-Close doesn't apply to synchronous Operations. The handler can inspect
+the absolute request deadline:
+
+```php
+use Temporal\Nexus\Exception\ErrorType;
+use Temporal\Nexus\Exception\HandlerException;
+use Temporal\Nexus\Nexus;
+
+$context = Nexus::getCurrentOperationContext();
+
+if ($context->deadline !== null && $context->deadline <= new \DateTimeImmutable()) {
+    throw HandlerException::create(
+        ErrorType::RequestTimeout,
+        'The Nexus request deadline expired.',
+    );
+}
+```
+
+Handler-method cancellation is separate from Operation cancellation. A
+long-running synchronous handler must periodically call
+`$context->isMethodCancelled()` and stop bounded downstream work when it becomes
+true.
+
+## Configure cancellation behavior
+
+Only asynchronous Operations have an Operation token and can receive an
+Operation cancellation request.
+
+| Type | Caller behavior |
+|---|---|
+| `Abandon` | Stop waiting without requesting cancellation |
+| `TryCancel` | Request cancellation and stop waiting |
+| `WaitRequested` | Wait until the handler accepts the cancellation request |
+| `WaitCompleted` | Wait until the Operation reaches a terminal state |
+| `Unspecified` | Use the SDK and server default, which is `WaitCompleted` |
+
+An accepted cancellation request isn't a terminal result. The backing Workflow
+can catch or ignore cancellation and complete successfully. Once the caller
+Workflow exits, it no longer retries cancellation delivery.
+
+## Return failures
+
+Use the failure type that matches the failure domain:
+
+- Throw `OperationException::failed()` for a terminal business failure.
+- Throw `OperationException::canceled()` for a terminal canceled result.
+- Throw `HandlerException` for request validation, authorization, routing,
+  capacity, or handler infrastructure failures.
+- Let unexpected exceptions reach the SDK. The native boundary returns a
+  generic internal handler error.
+
+Handler errors can be retryable or non-retryable. Start handlers must remain
+idempotent even when the caller invokes an Operation once.
+
+Failure messages and cause chains can cross the Nexus boundary. Don't include
+credentials, payload contents, internal hostnames, or Operation tokens.
+
+## Handle headers and links
+
+Read case-insensitive headers from the active handler context:
+
+```php
+$authorization = Nexus::getCurrentOperationContext()
+    ->headers
+    ->get('authorization');
+```
+
+Nexus headers are raw strings and can be recorded in Workflow Event History.
+A Payload Codec doesn't protect them. Use non-secret claims or short-lived
+references instead of credentials.
+
+Temporal links connect the caller's Nexus event to the backing Workflow and
+connect the backing Workflow to its caller. Preserve supported links when you
+build custom handlers, but validate links received from outside your trust
+boundary.
+
+## Test and deploy Nexus
+
+Unit tests don't prove that the native Worker polls and completes Nexus Tasks.
+Before deployment, run a real Temporal Service and test:
+
+- synchronous and Workflow-backed Operations across two Namespaces;
+- repeated Start delivery with the same request identifier;
+- all cancellation modes and a handler that ignores cancellation;
+- Schedule-to-Close, Schedule-to-Start, Start-to-Close, and request deadlines;
+- retryable handler failures and terminal Operation failures;
+- headers, links, Data Converters, Payload Codecs, and Workflow replay;
+- Worker shutdown while a handler request is running.
+
+Pin compatible revisions of the
+[`true-async` PHP SDK](https://github.com/shanginn/sdk-php/tree/true-async),
+native extension, and
+[PHP samples](https://github.com/shanginn/samples-php/tree/true-async). Upgrade
+the SDK and native extension together unless their release notes state that the
+versions are compatible.
+
+For the protocol lifecycle and error model, see the
+[Nexus RPC specification](https://github.com/nexus-rpc/api/blob/494165f890be9418c67dfce9c138694fe5c27855/SPEC.md)
+and [Temporal Nexus documentation](/nexus).
