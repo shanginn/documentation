@@ -30,6 +30,14 @@ These APIs aren't part of a released upstream Temporal PHP SDK.
 
 :::
 
+Register the fork as a Composer VCS repository and install its development
+branch:
+
+```bash
+composer config repositories.temporal-sdk vcs https://github.com/shanginn/sdk-php
+composer require "temporal/sdk:dev-true-async as 2.17.x-dev"
+```
+
 ## Before you begin
 
 Complete the [PHP SDK quickstart](/develop/php/set-up-your-local-php). Use the
