@@ -1,0 +1,135 @@
+---
+id: performance-tuning
+title: Worker performance tuning - PHP SDK
+sidebar_label: Performance tuning
+description: Configure resource-based Worker slots and poller autoscaling with the native TrueAsync Temporal PHP SDK.
+toc_max_heading_level: 3
+keywords:
+  - worker tuner
+  - poller autoscaling
+  - worker performance
+  - PHP SDK
+tags:
+  - Workers
+  - PHP SDK
+  - Temporal SDKs
+---
+
+The native TrueAsync PHP SDK delegates Task polling and slot allocation to
+Temporal Core. You can configure resource-based slot suppliers and autoscaling
+pollers through `WorkerOptions`.
+
+## Configure resource-based slots
+
+A resource-based tuner changes the number of available Task slots according to
+process CPU and memory use:
+
+```php
+use Temporal\Worker\Tuning\ResourceBasedSlotConfig;
+use Temporal\Worker\Tuning\ResourceBasedTuner;
+use Temporal\Worker\Tuning\ResourceBasedTunerConfig;
+use Temporal\Worker\WorkerOptions;
+
+$options = WorkerOptions::new()->withTuner(new ResourceBasedTuner(
+    new ResourceBasedTunerConfig(
+        targetMemoryUsage: 0.75,
+        targetCpuUsage: 0.85,
+    ),
+    workflowConfig: new ResourceBasedSlotConfig(
+        minimumSlots: 5,
+        maximumSlots: 250,
+        rampThrottleMs: 0,
+    ),
+    activityConfig: new ResourceBasedSlotConfig(
+        minimumSlots: 1,
+        maximumSlots: 500,
+        rampThrottleMs: 50,
+    ),
+));
+```
+
+The tuner can configure Workflow, Activity, Local Activity, and Nexus Task
+slots. Unspecified values use these defaults:
+
+- Workflow: minimum `5`, maximum `500`, ramp throttle `0 ms`
+- Activity, Local Activity, and Nexus: minimum `1`, maximum `500`, ramp
+  throttle `50 ms`
+
+CPU and memory targets must be greater than `0` and no greater than `1`. Slot
+counts must be positive, maximum slots cannot be lower than minimum slots, and
+the ramp throttle cannot be negative.
+
+Use a composite tuner to combine fixed-size and resource-based suppliers:
+
+```php
+use Temporal\Worker\Tuning\CompositeTuner;
+use Temporal\Worker\Tuning\FixedSizeSlotSupplier;
+use Temporal\Worker\Tuning\ResourceBasedSlotConfig;
+use Temporal\Worker\Tuning\ResourceBasedSlotSupplier;
+use Temporal\Worker\Tuning\ResourceBasedTunerConfig;
+
+$resources = new ResourceBasedTunerConfig(
+    targetMemoryUsage: 0.75,
+    targetCpuUsage: 0.85,
+);
+
+$tuner = new CompositeTuner(
+    workflowSlotSupplier: new FixedSizeSlotSupplier(100),
+    activitySlotSupplier: new ResourceBasedSlotSupplier(
+        new ResourceBasedSlotConfig(maximumSlots: 500),
+        $resources,
+    ),
+    localActivitySlotSupplier: new FixedSizeSlotSupplier(100),
+    nexusSlotSupplier: new FixedSizeSlotSupplier(100),
+);
+```
+
+All resource-based suppliers in one composite tuner must use the same resource
+targets. Custom callback slot suppliers are not supported in this development
+version.
+
+`withTuner()` cannot be combined with the legacy
+`withMaxConcurrent*ExecutionSize()` options.
+
+## Configure poller autoscaling
+
+Poller autoscaling changes the number of active long polls from Temporal
+Service feedback while respecting the configured minimum and maximum:
+
+```php
+use Temporal\Worker\Tuning\PollerBehaviorAutoscaling;
+use Temporal\Worker\Tuning\PollerBehaviorSimpleMaximum;
+
+$options = $options
+    ->withWorkflowTaskPollerBehavior(new PollerBehaviorAutoscaling(
+        minimum: 2,
+        maximum: 100,
+        initial: 5,
+    ))
+    ->withActivityTaskPollerBehavior(
+        new PollerBehaviorAutoscaling(),
+    )
+    ->withNexusTaskPollerBehavior(
+        new PollerBehaviorSimpleMaximum(5),
+    );
+```
+
+Autoscaling starts at `initial`, stays between `minimum` and `maximum`, and
+opens a poll only when the Worker has a corresponding Task slot.
+
+The autoscaling defaults are a minimum of `1`, maximum of `100`, and initial
+count of `5`. The initial count must remain within its bounds. A simple maximum
+must be positive, and a Workflow Task simple maximum must be at least `2`.
+
+Each poller behavior cannot be combined with the matching legacy
+`withMaxConcurrent*TaskPollers()` option. The SDK also supplies the selected
+maximum as a bounded fallback for older native bridges.
+
+Pass the completed `WorkerOptions` value when creating the Worker:
+
+```php
+$worker = $factory->newWorker(
+    taskQueue: 'media',
+    options: $options,
+);
+```

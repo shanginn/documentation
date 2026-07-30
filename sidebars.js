@@ -456,6 +456,7 @@ const developPhpCategory = {
         items: [
           'develop/php/activities/basics',
           'develop/php/activities/execution',
+          'develop/php/activities/standalone-activities',
           'develop/php/activities/timeouts',
           'develop/php/activities/asynchronous-activity',
         ],
@@ -468,7 +469,10 @@ const developPhpCategory = {
           type: 'doc',
           id: 'develop/php/workers/index',
         },
-        items: ['develop/php/workers/run-worker-process'],
+        items: [
+          'develop/php/workers/run-worker-process',
+          'develop/php/workers/performance-tuning',
+        ],
       },
       {
         type: 'category',
@@ -498,7 +502,11 @@ const developPhpCategory = {
           type: 'doc',
           id: 'develop/php/platform/index',
         },
-        items: ['develop/php/platform/observability', 'develop/php/platform/enriching-ui'],
+        items: [
+          'develop/php/platform/observability',
+          'develop/php/platform/enriching-ui',
+          'develop/php/platform/serialization-context',
+        ],
       },
       {
         type: 'category',

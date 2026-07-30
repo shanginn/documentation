@@ -1,0 +1,81 @@
+---
+id: serialization-context
+title: Serialization context - PHP SDK
+sidebar_label: Serialization context
+description: Build context-aware PHP Payload Converters for encryption, tenancy, and Payload routing.
+toc_max_heading_level: 3
+keywords:
+  - serialization context
+  - payload converter
+  - PHP SDK
+tags:
+  - Data conversion
+  - PHP SDK
+  - Temporal SDKs
+---
+
+Serialization context lets a custom Payload Converter select encryption keys,
+tenant configuration, or storage policy from the Temporal
+Namespace and execution that owns a Payload.
+
+Existing converters remain compatible. The PHP SDK only supplies context to
+objects that implement `SerializationContextAwareInterface`.
+
+## Implement a context-aware converter
+
+Implement the interface on an immutable converter:
+
+```php
+use Temporal\DataConverter\PayloadConverterInterface;
+use Temporal\DataConverter\SerializationContext;
+use Temporal\DataConverter\SerializationContextAwareInterface;
+
+final class TenantPayloadConverter implements
+    PayloadConverterInterface,
+    SerializationContextAwareInterface
+{
+    public function __construct(
+        private readonly ?SerializationContext $context = null,
+    ) {}
+
+    public function getSerializationContext(): ?SerializationContext
+    {
+        return $this->context;
+    }
+
+    public function withSerializationContext(
+        ?SerializationContext $context,
+    ): static {
+        return new self($context);
+    }
+
+    // Implement getEncodingType(), toPayload(), and fromPayload() as usual.
+}
+```
+
+The SDK passes one of the following immutable values:
+
+- `WorkflowSerializationContext`: `namespace` and `workflowId`
+- `ActivitySerializationContext`: `namespace`, `activityType`, `taskQueue`,
+  optional `workflowId` and `workflowType`, and `isLocal`
+
+Workflow fields are `null` for Standalone Activities because no Workflow
+Execution owns their Payloads.
+
+Headers and Search Attributes remain context-free service metadata. The SDK
+binds context to execution-owned Payloads such as inputs, results, failure
+details, heartbeat details, memo, and user metadata when their owning Workflow
+or Activity is known.
+
+## Preserve determinism and compatibility
+
+Serialization can run while a Workflow replays. A context-aware converter must
+produce the same bytes for the same input and context.
+
+Keep the decoder compatible with both context-aware Payloads and Payloads
+written before the converter received serialization context. Changing the key
+selection or encoded representation without a compatibility path can prevent
+existing Workflow histories from replaying.
+
+Do not select keys from wall-clock time, process environment that changes
+between Workers, or another non-deterministic value.

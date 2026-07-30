@@ -1,0 +1,189 @@
+---
+id: standalone-activities
+title: Standalone Activities - PHP SDK
+sidebar_label: Standalone Activities
+description: Start, observe, cancel, and retrieve results from Standalone Activities with the Temporal PHP SDK.
+toc_max_heading_level: 3
+keywords:
+  - standalone activities
+  - PHP SDK
+  - activity client
+tags:
+  - Activities
+  - PHP SDK
+  - Temporal SDKs
+---
+
+import { ViewSourceCodeNotice } from '@site/src/components';
+
+Standalone Activities are scheduled directly by a Temporal Client instead of
+from a Workflow Execution. They use the same Activity Workers, retries,
+heartbeats, timeouts, cancellation, and Visibility data as Workflow-scheduled
+Activities, but they do not create Workflow Event History.
+
+:::caution Public Preview
+
+Standalone Activities require Temporal Service 1.31 or later and the
+`frontend.activityAPIsEnabled` dynamic configuration setting. The API might
+change before it becomes generally available.
+
+:::
+
+## Start a Standalone Activity
+
+Create an Activity Client from the PHP SDK client, configure the execution, and
+start it:
+
+```php
+use Temporal\Client\Activity\ActivityOptions;
+use Temporal\Client\GRPC\ServiceClient;
+use Temporal\Client\WorkflowClient;
+use Temporal\Common\RetryOptions;
+
+$client = WorkflowClient::create(
+    ServiceClient::create('127.0.0.1:7233'),
+);
+$activities = $client->newActivityClient();
+
+$options = ActivityOptions::new(
+    activityId: 'resize-image-42',
+    taskQueue: 'media',
+)
+    ->withScheduleToCloseTimeout('5 minutes')
+    ->withStartToCloseTimeout('1 minute')
+    ->withHeartbeatTimeout('10 seconds')
+    ->withRetryOptions(
+        RetryOptions::new()->withMaximumAttempts(5),
+    );
+
+$handle = $activities->start(
+    'ImageActivities.resize',
+    $options,
+    'uploads/42.jpg',
+    1280,
+    720,
+);
+
+$result = $handle->getResult('string');
+```
+
+An Activity ID, a Task Queue, and either a Schedule-To-Close or Start-To-Close
+Timeout are required.
+
+Use `execute()` when you want to start the Activity and wait for its untyped
+result in one call:
+
+```php
+$result = $activities->execute(
+    'ImageActivities.resize',
+    $options,
+    'uploads/42.jpg',
+    1280,
+    720,
+);
+```
+
+## Reattach to an execution
+
+Persist the Activity ID and run ID when another process needs to retrieve the
+result:
+
+```php
+$activityId = $handle->getId();
+$runId = $handle->getRunId();
+
+$reattached = $activities->getHandle($activityId, $runId);
+$result = $reattached->getResult('string');
+```
+
+Omitting the run ID targets the latest execution for the Activity ID.
+
+The result call uses repeated bounded long polls. A single server-side long
+poll ending does not end the wait for the Activity.
+
+## Describe and manage an execution
+
+An Activity Handle can describe, cancel, terminate, or delete an execution:
+
+```php
+$description = $handle->describe();
+
+$completedResult = $description->getResult('string');
+$terminalFailure = $description->getFailure();
+
+$handle->cancel('The source image was removed');
+$handle->terminate('Administrative stop');
+$handle->delete();
+```
+
+Cancellation is cooperative. A running Activity should heartbeat so it can
+receive the cancellation request. Termination closes the execution without
+waiting for Activity code to cooperate.
+
+You can query Standalone Activity Visibility records:
+
+```php
+$running = $activities->list(
+    query: 'ExecutionStatus = "Running"',
+    pageSize: 100,
+);
+
+foreach ($running as $execution) {
+    echo $execution->activityId . ' ' . $execution->runId . PHP_EOL;
+}
+
+$count = $activities->count('ActivityType = "ImageActivities.resize"');
+echo $count->count;
+```
+
+## Complete a Standalone Activity asynchronously
+
+An Activity can use asynchronous completion in the same way as an Activity
+scheduled by a Workflow. After the Activity implementation calls
+`doNotCompleteOnReturn()`, complete it by leaving the Workflow ID empty and
+using the Standalone Activity run ID:
+
+```php
+use Temporal\DataConverter\ActivitySerializationContext;
+
+$completion = $client->newActivityCompletionClient();
+$completion = $completion->withContext(
+    new ActivitySerializationContext(
+        namespace: 'default',
+        activityType: 'ImageActivities.resize',
+        taskQueue: 'media',
+    ),
+);
+$completion->complete(
+    workflowId: '',
+    runId: $handle->getRunId(),
+    activityId: $handle->getId(),
+    result: 'resized',
+);
+```
+
+The by-token completion methods also work without special addressing. Supplying
+the context is required only when the configured converter or codec uses
+serialization context.
+
+## Inspect Activity context
+
+The same registered Activity implementation can serve both execution types:
+
+```php
+use Temporal\Activity;
+
+$info = Activity::getInfo();
+
+if ($info->isInWorkflow()) {
+    $workflowId = $info->workflowExecution?->getID();
+} else {
+    $activityRunId = $info->activityRunId;
+}
+```
+
+For a Standalone Activity, `workflowExecution` and `workflowType` are `null`,
+`activityRunId` contains the Activity run ID, and `namespace` contains the
+Temporal Namespace.
+
+<ViewSourceCodeNotice href="https://github.com/shanginn/samples-php/tree/true-async/app/src/StandaloneActivity" />

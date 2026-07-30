@@ -24,6 +24,7 @@ This page answers the following questions for PHP developers:
 - [What is Continue-As-New?](#what)
 - [How to Continue-As-New?](#how)
 - [When is it right to Continue-as-New?](#when)
+- [How to upgrade on Continue-As-New?](#upgrade)
 - [How to test Continue-as-New?](#how-to-test)
 
 ## What is Continue-As-New? {/* #what */}
@@ -81,6 +82,53 @@ Use Continue-as-New when your Workflow might hit [Event History Limits](/workflo
 
 Temporal tracks your Workflow's progress against these limits to let you know when you should Continue-as-New.
 Call `Workflow::getInfo()->shouldContinueAsNew` to check if it's time.
+
+The Service can also report the reasons in
+`Workflow::getInfo()->continueAsNewSuggestedReasons`, including Event History
+size, Event count, and Workflow Update count.
+
+## How to upgrade on Continue-As-New using the PHP SDK {/* #upgrade */}
+
+Upgrade-on-Continue-As-New lets a Pinned Workflow explicitly start its next run
+on the Task Queue's Target or Ramping Worker Deployment Version.
+
+:::caution Experimental
+
+Worker Deployment Versioning must be enabled and supported by the Temporal
+Service. A Pinned Versioning Override takes precedence over this option.
+
+:::
+
+Check the latest Workflow Task metadata, then set the initial behavior on the
+Continue-As-New command:
+
+```php
+use Temporal\Workflow;
+use Temporal\Workflow\ContinueAsNewOptions;
+use Temporal\Workflow\ContinueAsNewVersioningBehavior;
+
+$info = Workflow::getInfo();
+
+if ($info->targetWorkerDeploymentVersionChanged) {
+    return Workflow::continueAsNew(
+        type: 'BillingWorkflow',
+        args: [$generation + 1],
+        options: ContinueAsNewOptions::new()
+            ->withInitialVersioningBehavior(
+                ContinueAsNewVersioningBehavior::AutoUpgrade,
+            ),
+    );
+}
+```
+
+`AutoUpgrade` targets the Task Queue's Target Version.
+`UseRampingVersion` applies the Task Queue's ramp selection and falls back to
+its Current Version when no ramp is active. The default, `Unspecified`,
+preserves the previous behavior.
+
+The selected behavior is recorded in the Continue-As-New command. Choose it
+from deterministic Workflow state or metadata, not wall-clock time or mutable
+process configuration.
 
 ## How to test Continue-as-New using the PHP SDK {/* #how-to-test */}
 
