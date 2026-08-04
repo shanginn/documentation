@@ -27,9 +27,9 @@ use Ramsey\Uuid\Uuid;
 use Temporal\Workflow;
 
 #[Workflow\WorkflowMethod]
-public function run(): \Generator
+public function run(): void
 {
-    $orderId = yield Workflow::sideEffect(
+    $orderId = Workflow::sideEffect(
         static fn(): string => Uuid::uuid4()->toString(),
     );
 
@@ -42,7 +42,7 @@ The SDK also provides replay-safe `Workflow::uuid()`, `Workflow::uuid4()`, and
 mechanism:
 
 ```php
-$orderId = yield Workflow::uuid4();
+$orderId = Workflow::uuid4();
 ```
 
 Don't use a Side Effect callback to call an external system or change external

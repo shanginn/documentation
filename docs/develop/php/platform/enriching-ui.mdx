@@ -75,10 +75,10 @@ interface YourWorkflow
 
 class YourWorkflowImpl implements YourWorkflow
 {
-    public function yourWorkflowMethod(string $input): \Generator
+    public function yourWorkflowMethod(string $input): string
     {
         // Create a timer with a summary
-        yield Workflow::timer(
+        Workflow::timer(
             300, // 5 minutes in seconds
             TimerOptions::new()->withSummary('Waiting for payment confirmation')
         );
@@ -108,10 +108,10 @@ class YourWorkflowImpl implements YourWorkflow
         );
     }
     
-    public function yourWorkflowMethod(string $input): \Generator
+    public function yourWorkflowMethod(string $input): string
     {
         // Execute the activity with the summary
-        $result = yield $this->activities->yourActivity($input);
+        $result = $this->activities->yourActivity($input);
         
         return $result;
     }

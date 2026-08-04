@@ -210,14 +210,14 @@ use Temporal\Workflow\WorkflowMethod;
 final class SayHelloWorkflow
 {
     #[WorkflowMethod]
-    public function sayHello(string $name): \Generator
+    public function sayHello(string $name): string
     {
         $activity = Workflow::newActivityStub(
             GreetingActivity::class,
             ActivityOptions::new()->withStartToCloseTimeout(5),
         );
 
-        return yield $activity->greet($name);
+        return $activity->greet($name);
     }
 }
 ```

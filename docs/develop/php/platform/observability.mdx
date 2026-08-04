@@ -47,7 +47,7 @@ use Temporal\Workflow;
 class MyWorkflow
 {
     #[Workflow\WorkflowMethod]
-    public function execute(string $param): \Generator
+    public function execute(string $param): string
     {
         Workflow::getLogger()->info('Workflow started', ['parameter' => $param]);
 

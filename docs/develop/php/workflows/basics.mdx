@@ -58,8 +58,9 @@ Workflow return values must also be serializable.
 Returning results, returning errors, or throwing exceptions is fairly idiomatic in each language that is supported.
 However, Temporal APIs that must be used to get the result of a Workflow Execution will only ever receive one of either the result or the error.
 
-A Workflow method returns a Generator.
-To properly typecast the Workflow's return value in the client code, use the `#[ReturnType()]` attribute.
+A Workflow method returns its domain value directly.
+Declare its native PHP return type when possible; use the `#[ReturnType()]`
+attribute when the wire value needs an explicit conversion type.
 
 ```php
 #[WorkflowInterface]
@@ -123,7 +124,7 @@ class GreetingExample
     #[Workflow\WorkflowMethod]
     public function getGreeting(string $input)
     {
-        yield Workflow::await(fn() => $this->titleHasBeenChecked);
+        Workflow::await(fn() => $this->titleHasBeenChecked);
         return "Hello " . $this->nameWithTitle;
     }
 }
@@ -149,9 +150,9 @@ Always do the following in the Workflow implementation code:
 
 - Don't perform any IO or service calls as they are not usually deterministic. Use Activities for this.
 - Only use `Workflow::now()` to get the current time inside a Workflow.
-- Call `yield Workflow::timer()` instead of `sleep()`.
+- Call `Workflow::timer()` instead of `sleep()`.
 - Do not use any blocking SPL provided by PHP (i.e. `fopen`, `PDO`, etc) in **Workflow code**.
-- Use `yield Workflow::getVersion()` when making any changes to the Workflow code. Without this, any deployment of updated Workflow code
+- Use `Workflow::getVersion()` when making any changes to the Workflow code. Without this, any deployment of updated Workflow code
   might break already open Workflows.
 - Don't access configuration APIs directly from a Workflow because changes in the configuration might affect a Workflow Execution path.
   Pass it as an argument to a Workflow function or use an Activity to load it.
@@ -161,7 +162,7 @@ The default implementation uses JSON serializer, but you can use any alternative
 
 Make sure to annotate your `WorkflowMethod` using `ReturnType` to specify concrete return type.
 
-> You can not use the default return type declaration as Workflow methods are generators.
+Declare the actual domain return type on Workflow methods whenever possible.
 
 The values passed to Workflows through invocation parameters or returned through a result value are recorded in the execution history.
 The entire execution history is transferred from the Temporal service to Workflow workers with every event that the Workflow logic needs to process.

@@ -30,26 +30,20 @@ There are three steps to follow:
 
 Sometimes Workflows need to perform certain operations in parallel.
 
-Invoking activity stub without the use of `yield` will return the Activity result promise which can be resolved at later
-moment. Calling `yield` on promise blocks until a result is available.
+Activity stub calls suspend the current Workflow task until the result is
+available. To run operations concurrently, start explicit child tasks with
+`Workflow::async()`.
 
-> Activity promise also exposes `then` method to construct promise chains. Read more about Promises
-> [here](https://github.com/reactphp/promise).
-
-Alternatively you can explicitly wrap your code (including `yield` constructs) using `Workflow::async` which will
-execute nested code in parallel with main Workflow code. Call `yield` on Promise returned by `Workflow::async` to merge
-execution result back to primary Workflow method.
+`Workflow::async()` executes its closure concurrently with the main Workflow
+task. Use `Workflow::all()` to join multiple child tasks.
 
 ```php
-public function greet(string $name): \Generator
+public function greet(string $name): string
 {
-    // Workflow::async runs it's activities and child workflows in a separate coroutine. Use keyword yield to merge
-    // it back to parent process.
-
     $first = Workflow::async(
         function () use ($name) {
-            $hello = yield $this->greetingActivity->composeGreeting('Hello', $name);
-            $bye = yield $this->greetingActivity->composeGreeting('Bye', $name);
+            $hello = $this->greetingActivity->composeGreeting('Hello', $name);
+            $bye = $this->greetingActivity->composeGreeting('Bye', $name);
 
             return $hello . '; ' . $bye;
         }
@@ -57,15 +51,16 @@ public function greet(string $name): \Generator
 
     $second = Workflow::async(
         function () use ($name) {
-            $hello = yield $this->greetingActivity->composeGreeting('Hola', $name);
-            $bye = yield $this->greetingActivity->composeGreeting('Chao', $name);
+            $hello = $this->greetingActivity->composeGreeting('Hola', $name);
+            $bye = $this->greetingActivity->composeGreeting('Chao', $name);
 
             return $hello . '; ' . $bye;
         }
     );
 
-    // blocks until $first and $second complete
-    return (yield $first) . "\n" . (yield $second);
+    [$firstResult, $secondResult] = Workflow::all([$first, $second]);
+
+    return $firstResult . "\n" . $secondResult;
 }
 ```
 

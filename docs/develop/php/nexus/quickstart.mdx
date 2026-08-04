@@ -123,9 +123,9 @@ use Temporal\Workflow\WorkflowMethod;
 final class GreetingHandlerWorkflow
 {
     #[WorkflowMethod(name: 'Nexus_GreetingHandler')]
-    public function run(string $name): \Generator
+    public function run(string $name): string
     {
-        yield Workflow::timer(CarbonInterval::milliseconds(100));
+        Workflow::timer(CarbonInterval::milliseconds(100));
 
         return "Hello, {$name}!";
     }
@@ -203,7 +203,7 @@ use Temporal\Workflow\WorkflowMethod;
 final class GreetingCallerWorkflow
 {
     #[WorkflowMethod(name: 'Nexus_GreetingCaller')]
-    public function run(string $name): \Generator
+    public function run(string $name): string
     {
         $service = Workflow::newNexusServiceStub(
             GreetingService::class,
@@ -212,7 +212,7 @@ final class GreetingCallerWorkflow
                 ->withScheduleToCloseTimeout(CarbonInterval::seconds(30)),
         );
 
-        return yield $service->hello($name);
+        return $service->hello($name);
     }
 }
 ```

@@ -169,7 +169,7 @@ $service = Workflow::newNexusServiceStub(
         ->withCancellationType(NexusOperationCancellationType::WaitCompleted),
 );
 
-$result = yield $service->ship($orderReference);
+$result = $service->ship($orderReference);
 ```
 
 Always set an Endpoint and a Schedule-to-Close timeout. Use

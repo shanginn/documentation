@@ -96,7 +96,7 @@ Workflow Executions can either block progress until the result is available thro
 
 `Workflow::newActivityStub`returns a client-side stub an implements an Activity interface. The client-side stub can be used within the Workflow code. It takes the Activity's type and`ActivityOptions` as arguments.
 
-Calling (via `yield`) a method on this interface invokes an Activity that implements this method.
+Calling a method on this interface invokes an Activity that implements this method.
 An Activity invocation synchronously blocks until the Activity completes, fails, or times out.
 Even if Activity Execution takes a few months, the Workflow code still sees it as a single synchronous invocation.
 It doesn't matter what happens to the processes that host the Workflow.
@@ -115,10 +115,10 @@ class GreetingWorkflow implements GreetingWorkflowInterface
         );
     }
 
-    public function greet(string $name): \Generator
+    public function greet(string $name): string
     {
         // This is a blocking call that returns only after the activity has completed.
-        return yield $this->greetingActivity->composeGreeting('Hello', $name);
+        return $this->greetingActivity->composeGreeting('Hello', $name);
     }
 }
 ```

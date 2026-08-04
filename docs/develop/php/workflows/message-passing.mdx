@@ -100,7 +100,7 @@ class YourWorkflow
     #[Workflow\WorkflowMethod]
     public function run()
     {
-        yield Workflow::await(fn()=> $this->value);
+        Workflow::await(fn()=> $this->value);
         return 'OK';
     }
 
@@ -307,7 +307,7 @@ class YourWorkflow
         // as the code makes progress.
         $this->currentState = 'waiting timer';
         try{
-            yield Workflow::timer(DateInterval::createFromDateString('1 hour'));
+            Workflow::timer(DateInterval::createFromDateString('1 hour'));
         } catch (\Throwable $e) {
             $this->currentState = 'timer failed';
             throw $e;
@@ -320,7 +320,7 @@ class YourWorkflow
 
         $this->currentState = 'waiting activity';
         try{
-            yield $yourActivity->doSomething('some input');
+            $yourActivity->doSomething('some input');
         } catch (\Throwable $e) {
             $this->currentState = 'activity failed';
             throw $e;
@@ -599,7 +599,7 @@ The `Workflow::await` method waits until your condition is met:
     #[UpdateMethod]
     public function myUpdate(UpdateInput $input)
     {
-        yield Workflow::await(
+        Workflow::await(
             fn() => $this->readyForUpdateToExecute($input),
         );
 
@@ -624,7 +624,7 @@ class MyWorkflow
     public function run()
     {
         // ...
-        yield Workflow::await(fn() => Workflow::allHandlersFinished());
+        Workflow::await(fn() => Workflow::allHandlersFinished());
         return "workflow-result";
     }
 }
@@ -674,7 +674,7 @@ class GreetingExample
     #[Workflow\WorkflowMethod]
     public function getGreeting(string $input)
     {
-        yield Workflow::await(fn() => $this->titleHasBeenChecked);
+        Workflow::await(fn() => $this->titleHasBeenChecked);
         return "Hello " . $this->nameWithTitle;
     }
 
@@ -683,7 +683,7 @@ class GreetingExample
     {
         // 👉 The handler is now guaranteed to see the workflow input
         // after it has been processed by the constructor.
-        $isValid = yield Workflow::executeActivity('activity.checkTitleValidity', [$this->nameWithTitle]);
+        $isValid = Workflow::executeActivity('activity.checkTitleValidity', [$this->nameWithTitle]);
         $this->titleHasBeenChecked = true;
         return $isValid;
     }
@@ -715,7 +715,7 @@ class MyWorkflow
     #[Workflow\SignalMethod]
     public function badAsyncHandler()
     {
-        $data = yield Workflow::executeActivity(
+        $data = Workflow::executeActivity(
             type: 'fetch_data',
             args: ['url' => 'http://example.com'],
             options: ActivityOptions::new()->withStartToCloseTimeout('10 seconds'),
@@ -723,7 +723,7 @@ class MyWorkflow
         $this->x = $data->x;
         # 🐛🐛 Bug!! If multiple instances of this handler are executing concurrently, then
         # there may be times when the Workflow has $this->x from one Activity execution and $this->y from another.
-        yield Workflow::timer(1);  # or await anything else
+        Workflow::timer(1);  # or wait for any other Workflow operation
         $this->y = $data->y;
     }
 }
@@ -750,18 +750,18 @@ class MyWorkflow
     #[Workflow\SignalMethod]
     public function safeAsyncHandler()
     {
-        $data = yield Workflow::executeActivity(
+        $data = Workflow::executeActivity(
             type: 'fetch_data',
             args: ['url' => 'http://example.com'],
             options: ActivityOptions::new()->withStartToCloseTimeout('10 seconds'),
         );
-        yield Workflow::runLocked($this->mutex, function () use ($data) {
+        Workflow::runLocked($this->mutex, function () use ($data) {
             $this->x = $data->x;
             # ✅ OK: the scheduler may switch now to a different handler execution, or to the main workflow
             # method, but no other execution of this handler can run until this execution finishes.
-            yield Workflow::timer(1);  # or await anything else
+            Workflow::timer(1);  # or wait for any other Workflow operation
             $this->y = $data->y;
-        });
+        })->await();
     }
 ```
 
@@ -841,7 +841,7 @@ When working with Queries, you may encounter these errors:
   This differs from Signal and Update requests, where exceptions can lead to Workflow Task Failure instead.
 
 - **The handler caused the Workflow Task to fail.**
-  This would happen, for example, if the Query handler blocks the thread for too long without yielding.
+  This would happen, for example, if the Query handler blocks PHP execution for too long instead of returning promptly.
 
 ## Dynamic components {/* #dynamic-handler */}
 

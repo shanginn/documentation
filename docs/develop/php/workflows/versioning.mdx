@@ -68,7 +68,7 @@ class MyWorkflow
     #[WorkflowMethod]
     public function runAsync()
     {
-        $result = yield $this->activity->prePatchActivity();
+        $result = $this->activity->prePatchActivity();
     }
 }
 ```
@@ -89,11 +89,11 @@ class MyWorkflow
     #[WorkflowMethod]
     public function runAsync()
     {
-        $version = yield Workflow::getVersion('Step 1', Workflow::DEFAULT_VERSION, 1);
+        $version = Workflow::getVersion('Step 1', Workflow::DEFAULT_VERSION, 1);
 
         $result = $version === Workflow::DEFAULT_VERSION
-            ? yield $this->activity->prePatchActivity()
-            : yield $this->activity->postPatchActivity();
+            ? $this->activity->prePatchActivity()
+            : $this->activity->postPatchActivity();
     }
 }
 ```
@@ -125,12 +125,12 @@ class MyWorkflow
     #[WorkflowMethod]
     public function runAsync()
     {
-        $version = yield Workflow::getVersion('Step 1', Workflow::DEFAULT_VERSION, maxSupported: 2);
+        $version = Workflow::getVersion('Step 1', Workflow::DEFAULT_VERSION, maxSupported: 2);
 
         $result = match($version) {
-            Workflow::DEFAULT_VERSION => yield $this->activity->prePatchActivity()
-            1 => yield $this->activity->postPatchActivity();
-            2 => yield $this->activity->anotherPatchActivity();
+            Workflow::DEFAULT_VERSION => $this->activity->prePatchActivity(),
+            1 => $this->activity->postPatchActivity(),
+            2 => $this->activity->anotherPatchActivity(),
         };
     }
 }
@@ -147,11 +147,11 @@ After all the Workflow Executions prior to version 1 have left retention, you ca
     #[WorkflowMethod]
     public function runAsync()
     {
-        $version = yield Workflow::getVersion('Step 1', minSupported: 1, maxSupported: 2);
+        $version = Workflow::getVersion('Step 1', minSupported: 1, maxSupported: 2);
 
         $result = match($version) {
-            1 => yield $this->activity->postPatchActivity();
-            2 => yield $this->activity->anotherPatchActivity();
+            1 => $this->activity->postPatchActivity(),
+            2 => $this->activity->anotherPatchActivity(),
         };
     }
 ```
@@ -164,9 +164,9 @@ After all the Workflow Executions for version 1 have left retention, you can rem
     #[WorkflowMethod]
     public function runAsync()
     {
-        $version = yield Workflow::getVersion('Step 1', minSupported: 2, maxSupported: 2);
+        $version = Workflow::getVersion('Step 1', minSupported: 2, maxSupported: 2);
 
-        $result = yield $this->activity->anotherPatchActivity();
+        $result = $this->activity->anotherPatchActivity();
     }
 ```
 

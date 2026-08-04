@@ -21,7 +21,7 @@ A [Child Workflow Execution](/child-workflows) is a Workflow Execution that is s
 When using a Child Workflow API, Child Workflow related Events ([StartChildWorkflowExecutionInitiated](/references/events#startchildworkflowexecutioninitiated), [ChildWorkflowExecutionStarted](/references/events#childworkflowexecutionstarted), [ChildWorkflowExecutionCompleted](/references/events#childworkflowexecutioncompleted), etc...) are logged in the Workflow Execution Event History.
 
 The [ChildWorkflowExecutionStarted](/references/events#childworkflowexecutionstarted) Event must be logged to the Event History before the Parent Workflow completes to ensure the Child Workflow has started.
-In PHP, yielding `$child->start()` or `Workflow::executeChildWorkflow()` internally waits for this Event before returning, so the Child Workflow is guaranteed to have started once the yield resolves.
+In PHP, `$child->start()` and `Workflow::executeChildWorkflow()` wait for this Event before returning, so the Child Workflow is guaranteed to have started.
 See the [Parent Close Policy](#parent-close-policy) section below for an example.
 
 Besides Activities, a Workflow can also start other Workflows.
@@ -40,13 +40,14 @@ $child = Workflow::newChildWorkflowStub(
         ->withExecutionStartToCloseTimeout(DateInterval::createFromDateString('30 minutes'))
 );
 
-// This is a non blocking call that returns immediately.
-// Use yield $child->workflowMethod(name) to call synchronously.
-$promise = $child->workflowMethod('value');
+// Run the child concurrently with the parent task.
+$childTask = Workflow::async(
+    fn() => $child->workflowMethod('value'),
+);
 
 // Do something else here.
 try{
-    $value = yield $promise;
+    [$value] = Workflow::all([$childTask]);
 } catch(TemporalException $e) {
     $logger->error('child workflow failed');
     throw $e;
@@ -59,10 +60,9 @@ Before calling `$child->workflowMethod()`, you must configure `ChildWorkflowOpti
 These options customize various execution timeouts, and are passed into the Workflow stub defined by the `Workflow::newChildWorkflowStub`.
 Once stub created you can invoke its Workflow method based on attribute `WorkflowMethod`.
 
-The method call returns immediately and returns a `Promise`.
-This allows you to execute more code without having to wait for the scheduled Workflow to complete.
-
-When you are ready to process the results of the Workflow, call the `yield $promise` method on the returned promise object.
+Child Workflow calls are synchronous by default. Wrap a call in
+`Workflow::async()` when the parent needs to continue concurrently, then join
+one or more tasks with `Workflow::all()`.
 
 When a parent Workflow is cancelled by the user, the Child Workflow can be cancelled or abandoned based on a configurable child policy.
 
@@ -70,7 +70,7 @@ You can also skip the stub part of Child Workflow initiation and use `Workflow::
 
 ```php
 // Use one stub per child workflow run
-$childResult = yield Workflow::executeChildWorkflow(
+$childResult = Workflow::executeChildWorkflow(
     'ChildWorkflowName',
     ['args'],
     ChildWorkflowOptions::new()->withWorkflowId('BID-SIMPLE-CHILD-WORKFLOW'),
@@ -100,13 +100,13 @@ $child = Workflow::newUntypedChildWorkflowStub(
         ->withParentClosePolicy(ParentClosePolicy::POLICY_ABANDON)
 );
 
-yield $child->start();
+$child->start();
 ```
 
 In the snippet above we:
 
 1. Create a new untyped Child Workflow stub with `Workflow::newUntypedChildWorkflowStub`.
 2. Provide `ChildWorkflowOptions` object with Parent Close Policy set to `ParentClosePolicy::POLICY_ABANDON`.
-3. Start Child Workflow Execution asynchronously using `yield` and method `start()`.
+3. Start the Child Workflow Execution with `start()`.
 
-We need `yield` here to ensure that a Child Workflow Execution starts before the parent closes.
+`start()` waits until the Child Workflow Execution has started before the parent can close.
